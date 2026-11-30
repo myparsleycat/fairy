@@ -1,11 +1,89 @@
 package video
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/myparsleycat/fairy"
 )
+
+// A file too large for memory must play from one temporary copy shared by its
+// Videos, which leaves its folder free to be renamed and is removed
+// copyLinger after the last release.
+func TestCopySourceSharesLargeFileCopy(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMP", temp)
+	synctest.Test(t, func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "mod")
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "preview.mp4")
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = f.Truncate(memoryLimit + 1)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		first, err := copySource(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first.mem != nil || first.tmp == nil {
+			t.Fatalf("copySource = %+v, want a temporary copy", first)
+		}
+		if filepath.Ext(first.tmp.path) != ".mp4" {
+			t.Fatalf("copy %s does not keep the extension", first.tmp.path)
+		}
+		second, err := copySource(context.Background(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if second.tmp != first.tmp {
+			t.Fatalf("second copy %+v, want the shared %s", second.tmp, first.tmp.path)
+		}
+		if err := os.Rename(dir, dir+" renamed"); err != nil {
+			t.Fatalf("rename after copy: %v", err)
+		}
+
+		first.release()
+		second.release()
+		synctest.Sleep(copyLinger - time.Second)
+		if _, err := os.Stat(first.tmp.path); err != nil {
+			t.Fatalf("copy before copyLinger ends: %v", err)
+		}
+		synctest.Sleep(time.Second)
+		if _, err := os.Stat(first.tmp.path); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("copy after copyLinger: %v", err)
+		}
+	})
+}
+
+func TestCopyToTempRemovesPartialCopyWhenCanceled(t *testing.T) {
+	temp := t.TempDir()
+	t.Setenv("TMP", temp)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := copyToTemp(ctx, bytes.NewReader(make([]byte, 1<<20)), ".mp4"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("copyToTemp = %v, want context.Canceled", err)
+	}
+	if names, _ := filepath.Glob(filepath.Join(temp, tempPattern)); len(names) != 0 {
+		t.Fatalf("partial copies left: %v", names)
+	}
+}
 
 // A slow video must sleep until shortly before its next frame, ignore a
 // dropped frame and a loop, and poll every refresh once a frame is late.

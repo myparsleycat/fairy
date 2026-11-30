@@ -58,7 +58,7 @@ func main() {
 
 	err = fairy.Main(func() error {
 		if len(os.Args) > 1 {
-			clip, err = video.Open(os.Args[1], video.Options{AutoPlay: true, Loop: true, Muted: true,
+			clip, err = video.Open(os.Args[1], video.Options{AutoPlay: true, Loop: true, Muted: true, CopySource: true,
 				OnError: func(err error) { status = err.Error(); log.Print(err) }})
 			if err != nil {
 				return err

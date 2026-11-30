@@ -3,7 +3,14 @@
 package video
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/myparsleycat/fairy"
@@ -22,6 +29,13 @@ type Options struct {
 	OnEnded func()
 	// OnError runs on the UI thread when the source cannot be played.
 	OnError func(error)
+	// CopySource plays a local file from a copy, held in memory or in a
+	// temporary file when it is larger than 32 MiB. The file is open only
+	// while Open copies it in the background, so its folder can be renamed
+	// during playback. Videos of the same unchanged file share one temporary
+	// copy, removed 30 seconds after the last of them closes. URLs play as
+	// without it.
+	CopySource bool
 }
 
 // State is the playback state of a Video.
@@ -69,16 +83,250 @@ type Video struct {
 	closed bool
 	pacer  videoPacer
 	fresh  bool // the last currentFrame transferred a new frame
+	volume float64
+	// src is the copy played for Options.CopySource; its zero value plays
+	// source itself.
+	src    sourceCopy
+	cancel context.CancelFunc // set while the copy for Options.CopySource is made
 }
 
-// Open starts loading source, a file path or URL. Errors while loading are
-// reported later through Options.OnError and Err.
+// Open starts loading source, a file path or URL. With Options.CopySource it
+// returns before the copy of a local file is made. Errors while loading,
+// including reading that file, are reported later through Options.OnError and
+// Err.
 func Open(source string, opts Options) (*Video, error) {
-	v := &Video{source: source, opts: opts}
+	v := &Video{source: source, opts: opts, volume: 1}
+	if opts.CopySource && !strings.Contains(source, "://") {
+		ctx, cancel := context.WithCancel(context.Background())
+		v.cancel = cancel
+		go func() {
+			src, err := copySource(ctx, source)
+			cancel()
+			fairy.Go(func() { v.land(src, err) })
+		}()
+		return v, nil
+	}
 	if err := v.start(); err != nil {
 		return nil, err
 	}
 	return v, nil
+}
+
+// land starts playing the copy made for Options.CopySource.
+func (v *Video) land(src sourceCopy, err error) {
+	v.cancel = nil
+	if v.closed {
+		src.release()
+		return
+	}
+	if err == nil {
+		v.src = src
+		err = v.start()
+	}
+	if err != nil {
+		v.fail(fmt.Errorf("fairy: video %s: %w", v.source, err))
+	}
+}
+
+func (v *Video) fail(err error) {
+	v.state = Failed
+	v.err = err
+	if v.opts.OnError != nil {
+		v.opts.OnError(err)
+	}
+}
+
+// memoryLimit is the largest file Options.CopySource holds in memory.
+const memoryLimit = 32 << 20
+
+// sourceCopy is a copy of a local file, in memory or in a temporary file. Its
+// zero value stands for the file itself.
+type sourceCopy struct {
+	mem *mf.Stream
+	tmp *tempCopy
+}
+
+func (c sourceCopy) release() {
+	c.mem.Release()
+	if c.tmp != nil {
+		c.tmp.release()
+	}
+}
+
+// copyLinger is how long a temporary copy outlives its last Video, so a file
+// opened again soon after it closed is not copied again.
+const copyLinger = 30 * time.Second
+
+// copyKey identifies one version of a source file.
+type copyKey struct {
+	path string
+	size int64
+	mod  int64
+}
+
+// tempCopy is a temporary copy shared by the Videos of one copyKey.
+type tempCopy struct {
+	key  copyKey
+	path string
+	// hold keeps the copy from being removed by another process's sweep.
+	hold *os.File
+	refs int    // guarded by temps.mu
+	gen  uint64 // guarded by temps.mu; changes each time refs drops to 0
+}
+
+var temps struct {
+	mu    sync.Mutex
+	byKey map[copyKey]*tempCopy
+}
+
+func acquireTemp(key copyKey) *tempCopy {
+	temps.mu.Lock()
+	defer temps.mu.Unlock()
+	t := temps.byKey[key]
+	if t != nil {
+		t.refs++
+	}
+	return t
+}
+
+// storeTemp shares t, or the copy of the same key stored while t was made, in
+// which case t is removed.
+func storeTemp(t *tempCopy) *tempCopy {
+	temps.mu.Lock()
+	if have := temps.byKey[t.key]; have != nil {
+		have.refs++
+		temps.mu.Unlock()
+		t.remove()
+		return have
+	}
+	if temps.byKey == nil {
+		temps.byKey = map[copyKey]*tempCopy{}
+	}
+	t.refs = 1
+	temps.byKey[t.key] = t
+	temps.mu.Unlock()
+	return t
+}
+
+func (t *tempCopy) release() {
+	temps.mu.Lock()
+	defer temps.mu.Unlock()
+	t.refs--
+	if t.refs > 0 {
+		return
+	}
+	t.gen++
+	gen := t.gen
+	time.AfterFunc(copyLinger, func() { t.expire(gen) })
+}
+
+func (t *tempCopy) expire(gen uint64) {
+	temps.mu.Lock()
+	if t.refs > 0 || t.gen != gen || temps.byKey[t.key] != t {
+		temps.mu.Unlock()
+		return
+	}
+	delete(temps.byKey, t.key)
+	temps.mu.Unlock()
+	t.remove()
+}
+
+func (t *tempCopy) remove() {
+	_ = t.hold.Close()
+	if os.Remove(t.path) != nil {
+		// Media Foundation can close the file shortly after its engine shuts down.
+		time.AfterFunc(time.Second, func() { _ = os.Remove(t.path) })
+	}
+}
+
+// copySource copies the regular file at source. It returns the zero
+// sourceCopy for any other kind of file.
+func copySource(ctx context.Context, source string) (sourceCopy, error) {
+	f, err := os.Open(source)
+	if err != nil {
+		return sourceCopy{}, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return sourceCopy{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return sourceCopy{}, nil
+	}
+	if info.Size() <= memoryLimit {
+		mem, err := mf.ReadStream(ctxReader{ctx, f}, int(info.Size()))
+		if !errors.Is(err, mf.ErrTooLarge) {
+			return sourceCopy{mem: mem}, err
+		}
+		// The file grew after Stat.
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return sourceCopy{}, err
+		}
+	}
+	key := copyKey{path: source, size: info.Size(), mod: info.ModTime().UnixNano()}
+	if abs, err := filepath.Abs(source); err == nil {
+		key.path = abs
+	}
+	key.path = strings.ToLower(key.path)
+	if tmp := acquireTemp(key); tmp != nil {
+		return sourceCopy{tmp: tmp}, nil
+	}
+	tmp, err := copyToTemp(ctx, f, filepath.Ext(source))
+	if err != nil {
+		return sourceCopy{}, err
+	}
+	tmp.key = key
+	return sourceCopy{tmp: storeTemp(tmp)}, nil
+}
+
+const tempPattern = "fairy-video-*"
+
+// copyToTemp copies r to a new temporary file whose name ends in ext, which
+// Media Foundation reads to identify the container.
+func copyToTemp(ctx context.Context, r io.Reader, ext string) (*tempCopy, error) {
+	removeStaleCopies()
+	w, err := os.CreateTemp("", tempPattern+ext)
+	if err != nil {
+		return nil, err
+	}
+	_, err = io.Copy(w, ctxReader{ctx, r})
+	var hold *os.File
+	if err == nil {
+		hold, err = os.Open(w.Name())
+	}
+	if cerr := w.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		if hold != nil {
+			_ = hold.Close()
+		}
+		_ = os.Remove(w.Name())
+		return nil, err
+	}
+	return &tempCopy{path: w.Name(), hold: hold}, nil
+}
+
+// removeStaleCopies removes the temporary copies no process holds open, such
+// as those of a process that exited without Close.
+func removeStaleCopies() {
+	names, _ := filepath.Glob(filepath.Join(os.TempDir(), tempPattern))
+	for _, name := range names {
+		_ = os.Remove(name)
+	}
+}
+
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 func (v *Video) start() error {
@@ -101,7 +349,16 @@ func (v *Video) start() error {
 	eng.SetLoop(v.opts.Loop)
 	eng.SetMuted(v.opts.Muted)
 	eng.SetAutoPlay(v.opts.AutoPlay)
-	if err := eng.SetSource(v.source); err != nil {
+	eng.SetVolume(v.volume)
+	switch {
+	case v.src.mem != nil:
+		err = eng.SetSourceStream(v.src.mem, v.source)
+	case v.src.tmp != nil:
+		err = eng.SetSource(v.src.tmp.path)
+	default:
+		err = eng.SetSource(v.source)
+	}
+	if err != nil {
 		v.release()
 		return err
 	}
@@ -139,11 +396,7 @@ func (v *Video) onEvent(event uint32) {
 		}
 	case mf.EventError:
 		code, hr := v.eng.Error()
-		v.state = Failed
-		v.err = fmt.Errorf("fairy: video %s: media engine error %d (%v)", v.source, code, hr)
-		if v.opts.OnError != nil {
-			v.opts.OnError(v.err)
-		}
+		v.fail(fmt.Errorf("fairy: video %s: media engine error %d (%v)", v.source, code, hr))
 	}
 }
 
@@ -163,7 +416,13 @@ func (v *Video) release() {
 // Close stops playback and frees the decoder.
 func (v *Video) Close() {
 	v.closed = true
+	if v.cancel != nil {
+		v.cancel()
+		v.cancel = nil
+	}
 	v.release()
+	v.src.release()
+	v.src = sourceCopy{}
 }
 
 // State returns the playback state.
@@ -175,6 +434,7 @@ func (v *Video) Err() error { return v.err }
 // Play starts or resumes playback; at the end it starts over.
 func (v *Video) Play() {
 	if v.eng == nil {
+		v.opts.AutoPlay = true
 		return
 	}
 	if v.state == Ended {
@@ -185,9 +445,11 @@ func (v *Video) Play() {
 
 // Pause pauses playback.
 func (v *Video) Pause() {
-	if v.eng != nil {
-		v.eng.Pause()
+	if v.eng == nil {
+		v.opts.AutoPlay = false
+		return
 	}
+	v.eng.Pause()
 }
 
 // Playing reports whether the video is playing.
@@ -195,10 +457,12 @@ func (v *Video) Playing() bool { return v.eng != nil && !v.eng.Paused() && v.sta
 
 // Seek moves to position d.
 func (v *Video) Seek(d time.Duration) {
-	if v.eng != nil {
-		v.eng.Seek(d.Seconds())
-		v.pacer.next = time.Time{}
+	if v.eng == nil {
+		v.resume = d
+		return
 	}
+	v.eng.Seek(d.Seconds())
+	v.pacer.next = time.Time{}
 }
 
 // Position returns the current playback position.
@@ -238,18 +502,14 @@ func (v *Video) Muted() bool { return v.opts.Muted }
 
 // SetVolume sets the volume from 0 to 1.
 func (v *Video) SetVolume(vol float64) {
+	v.volume = min(max(vol, 0), 1)
 	if v.eng != nil {
-		v.eng.SetVolume(min(max(vol, 0), 1))
+		v.eng.SetVolume(v.volume)
 	}
 }
 
 // Volume returns the volume from 0 to 1.
-func (v *Video) Volume() float64 {
-	if v.eng == nil {
-		return 0
-	}
-	return v.eng.Volume()
-}
+func (v *Video) Volume() float64 { return v.volume }
 
 // SetLoop makes playback start over at the end.
 func (v *Video) SetLoop(loop bool) {
@@ -271,7 +531,13 @@ func (v *Video) currentFrame() *render.Target {
 		playing := v.Playing()
 		v.release()
 		v.opts.AutoPlay = playing
-		if v.start() != nil {
+		if err := v.start(); err != nil {
+			// OnError runs after the paint, not during it.
+			fairy.Go(func() {
+				if !v.closed {
+					v.fail(fmt.Errorf("fairy: video %s: %w", v.source, err))
+				}
+			})
 			return nil
 		}
 	}
@@ -368,7 +634,7 @@ func (e *element) Paint(c *embed.Context) {
 		return
 	}
 	frame := v.currentFrame()
-	if v.state == Loading {
+	if v.state == Loading && v.eng != nil {
 		c.Animate()
 	} else if v.Playing() {
 		var pos time.Duration
