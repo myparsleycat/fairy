@@ -113,6 +113,25 @@ func TestCopySourceWaitsWithoutOpeningOriginal(t *testing.T) {
 	}
 }
 
+func TestCopySourceAcceptsNilRelease(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preview.mp4")
+	if err := os.WriteFile(path, []byte("preview"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	copied, err := copySource(t.Context(), path, func(context.Context, ...string) (func(), error) {
+		called = true
+		return nil, nil
+	})
+	defer copied.release()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !called || copied.mem == nil {
+		t.Fatalf("I/O callback invoked = %v, memory copy present = %v", called, copied.mem != nil)
+	}
+}
+
 func TestCopySourceReleasesMemoryGateBeforeDiskFallback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preview.mp4")
 	if err := os.WriteFile(path, []byte("preview"), 0o600); err != nil {

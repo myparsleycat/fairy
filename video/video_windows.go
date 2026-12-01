@@ -37,9 +37,10 @@ type Options struct {
 	// without it.
 	CopySource bool
 	// AcquireCopyIO optionally acquires I/O capacity for a CopySource read.
-	// It runs on the copy goroutine before the source is opened. Paths contain
-	// the source and, for a disk copy, a path in the temporary directory.
-	// A successful call returns the function that releases the capacity.
+	// It runs on the copy goroutine before the source is opened. The first path
+	// is the source, made absolute when filepath.Abs succeeds. For a disk copy,
+	// the second path is in the temporary directory. A successful call returns
+	// the function that releases the capacity, or nil.
 	AcquireCopyIO func(context.Context, ...string) (func(), error)
 }
 
@@ -276,7 +277,7 @@ func readSourceCopy(
 	ctx context.Context, source string, toDisk bool, acquire func(context.Context, ...string) (func(), error),
 ) (sourceCopy, error) {
 	if acquire != nil {
-		paths := []string{source}
+		paths := []string{absoluteSourcePath(source)}
 		if toDisk {
 			paths = append(paths, filepath.Join(os.TempDir(), "fairy-video.tmp"))
 		}
@@ -284,7 +285,9 @@ func readSourceCopy(
 		if err != nil {
 			return sourceCopy{}, err
 		}
-		defer release()
+		if release != nil {
+			defer release()
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return sourceCopy{}, err
@@ -322,10 +325,14 @@ func readSourceCopy(
 }
 
 func sourceCopyKey(source string, info os.FileInfo) copyKey {
+	return copyKey{path: strings.ToLower(absoluteSourcePath(source)), size: info.Size(), mod: info.ModTime().UnixNano()}
+}
+
+func absoluteSourcePath(source string) string {
 	if abs, err := filepath.Abs(source); err == nil {
-		source = abs
+		return abs
 	}
-	return copyKey{path: strings.ToLower(source), size: info.Size(), mod: info.ModTime().UnixNano()}
+	return source
 }
 
 const tempPattern = "fairy-video-*"
