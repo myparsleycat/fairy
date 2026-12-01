@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -38,7 +39,15 @@ func TestCopySourceSharesLargeFileCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		first, err := copySource(context.Background(), path)
+		var acquired, released int
+		acquire := func(_ context.Context, paths ...string) (func(), error) {
+			acquired++
+			if len(paths) != 2 || paths[0] != path || filepath.Dir(paths[1]) != filepath.Clean(os.TempDir()) {
+				t.Fatalf("disk copy paths = %q", paths)
+			}
+			return func() { released++ }, nil
+		}
+		first, err := copySource(context.Background(), path, acquire)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,7 +57,7 @@ func TestCopySourceSharesLargeFileCopy(t *testing.T) {
 		if filepath.Ext(first.tmp.path) != ".mp4" {
 			t.Fatalf("copy %s does not keep the extension", first.tmp.path)
 		}
-		second, err := copySource(context.Background(), path)
+		second, err := copySource(context.Background(), path, acquire)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +78,75 @@ func TestCopySourceSharesLargeFileCopy(t *testing.T) {
 		if _, err := os.Stat(first.tmp.path); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("copy after copyLinger: %v", err)
 		}
+		if acquired != 1 || released != 1 {
+			t.Fatalf("I/O slots acquired = %d, released = %d", acquired, released)
+		}
 	})
+}
+
+func TestCopySourceWaitsWithoutOpeningOriginal(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "mod")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "preview.mp4")
+	if err := os.WriteFile(path, []byte("preview"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	called := false
+	acquire := func(ctx context.Context, paths ...string) (func(), error) {
+		called = true
+		if !slices.Equal(paths, []string{path}) {
+			t.Fatalf("memory copy paths = %q", paths)
+		}
+		if err := os.Rename(dir, dir+" renamed"); err != nil {
+			t.Fatalf("rename while waiting for I/O: %v", err)
+		}
+		cancel()
+		return nil, ctx.Err()
+	}
+	_, err := copySource(ctx, path, acquire)
+	if !called || !errors.Is(err, context.Canceled) {
+		t.Fatalf("copy while waiting = %v, callback invoked = %v", err, called)
+	}
+}
+
+func TestCopySourceReleasesMemoryGateBeforeDiskFallback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preview.mp4")
+	if err := os.WriteFile(path, []byte("preview"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var acquired, released int
+	diskUnavailable := errors.New("injected disk acquisition failure")
+	acquire := func(_ context.Context, paths ...string) (func(), error) {
+		if acquired != released {
+			t.Fatal("previous I/O slot was not released")
+		}
+		acquired++
+		switch acquired {
+		case 1:
+			if !slices.Equal(paths, []string{path}) {
+				t.Fatalf("memory copy paths = %q", paths)
+			}
+			if err := os.Truncate(path, memoryLimit+1); err != nil {
+				t.Fatal(err)
+			}
+		case 2:
+			if len(paths) != 2 || paths[0] != path || filepath.Dir(paths[1]) != filepath.Clean(os.TempDir()) {
+				t.Fatalf("disk copy paths = %q", paths)
+			}
+			return nil, diskUnavailable
+		default:
+			t.Fatalf("unexpected acquisition %d", acquired)
+		}
+		return func() { released++ }, nil
+	}
+	_, err := copySource(t.Context(), path, acquire)
+	if !errors.Is(err, diskUnavailable) || acquired != 2 || released != 1 {
+		t.Fatalf("I/O slots acquired = %d, released = %d, copy error = %v", acquired, released, err)
+	}
 }
 
 func TestCopyToTempRemovesPartialCopyWhenCanceled(t *testing.T) {

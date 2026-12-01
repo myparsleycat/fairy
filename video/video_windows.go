@@ -36,6 +36,11 @@ type Options struct {
 	// copy, removed 30 seconds after the last of them closes. URLs play as
 	// without it.
 	CopySource bool
+	// AcquireCopyIO optionally acquires I/O capacity for a CopySource read.
+	// It runs on the copy goroutine before the source is opened. Paths contain
+	// the source and, for a disk copy, a path in the temporary directory.
+	// A successful call returns the function that releases the capacity.
+	AcquireCopyIO func(context.Context, ...string) (func(), error)
 }
 
 // State is the playback state of a Video.
@@ -100,7 +105,7 @@ func Open(source string, opts Options) (*Video, error) {
 		ctx, cancel := context.WithCancel(context.Background())
 		v.cancel = cancel
 		go func() {
-			src, err := copySource(ctx, source)
+			src, err := copySource(ctx, source, opts.AcquireCopyIO)
 			cancel()
 			fairy.Go(func() { v.land(src, err) })
 		}()
@@ -241,7 +246,49 @@ func (t *tempCopy) remove() {
 
 // copySource copies the regular file at source. It returns the zero
 // sourceCopy for any other kind of file.
-func copySource(ctx context.Context, source string) (sourceCopy, error) {
+func copySource(
+	ctx context.Context, source string, acquire func(context.Context, ...string) (func(), error),
+) (sourceCopy, error) {
+	info, err := os.Stat(source)
+	if err != nil {
+		return sourceCopy{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return sourceCopy{}, nil
+	}
+	if info.Size() <= memoryLimit {
+		copied, err := readSourceCopy(ctx, source, false, acquire)
+		if !errors.Is(err, mf.ErrTooLarge) {
+			return copied, err
+		}
+		info, err = os.Stat(source)
+		if err != nil {
+			return sourceCopy{}, err
+		}
+	}
+	if tmp := acquireTemp(sourceCopyKey(source, info)); tmp != nil {
+		return sourceCopy{tmp: tmp}, nil
+	}
+	return readSourceCopy(ctx, source, true, acquire)
+}
+
+func readSourceCopy(
+	ctx context.Context, source string, toDisk bool, acquire func(context.Context, ...string) (func(), error),
+) (sourceCopy, error) {
+	if acquire != nil {
+		paths := []string{source}
+		if toDisk {
+			paths = append(paths, filepath.Join(os.TempDir(), "fairy-video.tmp"))
+		}
+		release, err := acquire(ctx, paths...)
+		if err != nil {
+			return sourceCopy{}, err
+		}
+		defer release()
+	}
+	if err := ctx.Err(); err != nil {
+		return sourceCopy{}, err
+	}
 	f, err := os.Open(source)
 	if err != nil {
 		return sourceCopy{}, err
@@ -254,21 +301,15 @@ func copySource(ctx context.Context, source string) (sourceCopy, error) {
 	if !info.Mode().IsRegular() {
 		return sourceCopy{}, nil
 	}
-	if info.Size() <= memoryLimit {
+	if !toDisk {
+		if info.Size() > memoryLimit {
+			return sourceCopy{}, mf.ErrTooLarge
+		}
 		mem, err := mf.ReadStream(ctxReader{ctx, f}, int(info.Size()))
-		if !errors.Is(err, mf.ErrTooLarge) {
-			return sourceCopy{mem: mem}, err
-		}
-		// The file grew after Stat.
-		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			return sourceCopy{}, err
-		}
+		return sourceCopy{mem: mem}, err
 	}
-	key := copyKey{path: source, size: info.Size(), mod: info.ModTime().UnixNano()}
-	if abs, err := filepath.Abs(source); err == nil {
-		key.path = abs
-	}
-	key.path = strings.ToLower(key.path)
+
+	key := sourceCopyKey(source, info)
 	if tmp := acquireTemp(key); tmp != nil {
 		return sourceCopy{tmp: tmp}, nil
 	}
@@ -278,6 +319,13 @@ func copySource(ctx context.Context, source string) (sourceCopy, error) {
 	}
 	tmp.key = key
 	return sourceCopy{tmp: storeTemp(tmp)}, nil
+}
+
+func sourceCopyKey(source string, info os.FileInfo) copyKey {
+	if abs, err := filepath.Abs(source); err == nil {
+		source = abs
+	}
+	return copyKey{path: strings.ToLower(source), size: info.Size(), mod: info.ModTime().UnixNano()}
 }
 
 const tempPattern = "fairy-video-*"
