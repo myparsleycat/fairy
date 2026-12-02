@@ -61,6 +61,73 @@ func TestDecodeDIB(t *testing.T) {
 	}
 }
 
+func TestDecodeDIBV5PixelOffset(t *testing.T) {
+	le := binary.LittleEndian
+	header := append(dibHeader(3, 2, 32, 3), make([]byte, 84)...)
+	le.PutUint32(header, uint32(len(header)))
+	le.PutUint32(header[40:], 0xff0000)
+	le.PutUint32(header[44:], 0x00ff00)
+	le.PutUint32(header[48:], 0x0000ff)
+	masks := header[40:52]
+
+	// The bottom row is red, green, blue: its pixel bytes match the RGB masks.
+	pixels := append([]byte(nil), masks...)
+	pixels = append(pixels, 1, 1, 1, 0, 2, 2, 2, 0, 3, 3, 3, 0)
+	want := []color.NRGBA{
+		{1, 1, 1, 255}, {2, 2, 2, 255}, {3, 3, 3, 255},
+		{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255},
+	}
+	for _, tc := range []struct {
+		name    string
+		padding int
+		profile bool
+	}{
+		{name: "standard"},
+		{name: "standard with allocation slack", padding: 12},
+		{name: "standard with trailing profile", profile: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dib := append([]byte(nil), header...)
+			dib = append(dib, pixels...)
+			if tc.profile {
+				profile := []byte("example.icm\x00")
+				le.PutUint32(dib[56:], 0x4c494e4b) // PROFILE_LINKED
+				le.PutUint32(dib[112:], uint32(len(dib)))
+				le.PutUint32(dib[116:], uint32(len(profile)))
+				dib = append(dib, profile...)
+			} else {
+				le.PutUint32(dib[56:], 0x73524742) // LCS_sRGB
+				le.PutUint32(dib[112:], uint32(len(dib)+12))
+			}
+			dib = append(dib, make([]byte, tc.padding)...)
+			img, err := DecodeDIB(dib)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, c := range want {
+				x, y := i%3, i/3
+				if got := img.NRGBAAt(x, y); got != c {
+					t.Fatalf("pixel (%d, %d) = %v, want %v", x, y, got, c)
+				}
+			}
+		})
+	}
+}
+
+func TestDecodeDIBV5ProfileRange(t *testing.T) {
+	le := binary.LittleEndian
+	dib := append(dibHeader(1, 1, 32, 0), make([]byte, 84+4)...)
+	le.PutUint32(dib, 124)
+	le.PutUint32(dib[56:], 0x4d424544) // PROFILE_EMBEDDED
+	le.PutUint32(dib[116:], 4)
+	for _, offset := range []uint32{124, 128} {
+		le.PutUint32(dib[112:], offset)
+		if _, err := DecodeDIB(dib); err == nil {
+			t.Errorf("accepted profile at %d overlapping pixels or outside the DIB", offset)
+		}
+	}
+}
+
 func TestEncodeDIBRoundTrip(t *testing.T) {
 	src := image.NewNRGBA(image.Rect(0, 0, 3, 2))
 	src.SetNRGBA(0, 0, color.NRGBA{10, 20, 30, 255})

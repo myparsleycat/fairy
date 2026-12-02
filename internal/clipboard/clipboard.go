@@ -94,12 +94,16 @@ func Image(owner win.HWND) (image.Image, bool) {
 			return img, true
 		}
 	}
-	for _, format := range []uint32{win.CF_DIBV5, win.CF_DIB} {
-		if data, ok := win.ClipboardData(owner, format); ok {
-			if img, err := clipfmt.DecodeDIB(data); err == nil {
-				return img, true
-			}
+	var previous uint32
+	for range 2 {
+		data, format := win.ClipboardDIBData(owner, previous)
+		if format == 0 {
+			break
 		}
+		if img, err := clipfmt.DecodeDIB(data); err == nil {
+			return img, true
+		}
+		previous = format
 	}
 	return nil, false
 }

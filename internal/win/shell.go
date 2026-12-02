@@ -35,6 +35,7 @@ var (
 	pSetMenuDefaultItem         = user32.NewProc("SetMenuDefaultItem")
 	pRegisterWindowMessageW     = user32.NewProc("RegisterWindowMessageW")
 	pRegisterClipboardFormatW   = user32.NewProc("RegisterClipboardFormatW")
+	pEnumClipboardFormats       = user32.NewProc("EnumClipboardFormats")
 	pFindWindowExW              = user32.NewProc("FindWindowExW")
 	pGetWindowThreadProcessId   = user32.NewProc("GetWindowThreadProcessId")
 	pAllowSetForegroundWindow   = user32.NewProc("AllowSetForegroundWindow")
@@ -371,6 +372,37 @@ func ClipboardData(h HWND, format uint32) ([]byte, bool) {
 		return nil, false
 	}
 	defer pCloseClipboard.Call()
+	return readClipboardData(format)
+}
+
+func ClipboardDIBData(h HWND, after uint32) ([]byte, uint32) {
+	if r, _, _ := pOpenClipboard.Call(uintptr(h)); r == 0 {
+		return nil, 0
+	}
+	defer pCloseClipboard.Call()
+	format := nextDIBFormat(after, func(current uint32) uint32 {
+		r, _, _ := pEnumClipboardFormats.Call(uintptr(current))
+		return uint32(r)
+	})
+	if format == 0 {
+		return nil, 0
+	}
+	data, _ := readClipboardData(format)
+	return data, format
+}
+
+func nextDIBFormat(after uint32, next func(uint32) uint32) uint32 {
+	// Windows enumerates the original before synthesized formats. Converting a
+	// bit-field DIB to DIBV5 can insert another copy of its masks before the pixels.
+	for format := next(after); format != 0; format = next(format) {
+		if format == CF_DIB || format == CF_DIBV5 {
+			return format
+		}
+	}
+	return 0
+}
+
+func readClipboardData(format uint32) ([]byte, bool) {
 	hmem, _, _ := pGetClipboardData.Call(uintptr(format))
 	if hmem == 0 {
 		return nil, false

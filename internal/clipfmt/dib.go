@@ -55,6 +55,17 @@ func DecodeDIB(b []byte) (*image.NRGBA, error) {
 	if len(b) < offset+stride*h {
 		return nil, errors.New("fairy: DIB pixels truncated")
 	}
+	if hdr == 124 {
+		const profileLinked, profileEmbedded = 0x4c494e4b, 0x4d424544
+		switch le.Uint32(b[56:]) {
+		case profileLinked, profileEmbedded:
+			start := uint64(le.Uint32(b[112:]))
+			size := uint64(le.Uint32(b[116:]))
+			if start < uint64(offset+stride*h) || size == 0 || start+size > uint64(len(b)) {
+				return nil, errors.New("fairy: invalid DIB color profile range")
+			}
+		}
+	}
 	channel := func(px, mask uint32) uint8 {
 		if mask == 0 {
 			return 0
