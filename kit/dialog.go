@@ -32,11 +32,12 @@ type DialogProps struct {
 	// OnEscape runs on Escape in place of OnClose, for a dialog that only its
 	// actions close otherwise or whose Escape does something else.
 	OnEscape func()
-	// HideCloseButton keeps Escape and backdrop dismissal without displaying an X.
+	// HideCloseButton removes the X; Escape and, unless Alert is set, a backdrop
+	// click still run OnClose.
 	HideCloseButton bool
 	// Alert lays the dialog out as shadcn/ui's AlertDialog: the title on a 24px
 	// line, 6px above the description, and no close button. A click on the
-	// backdrop does not close it; Escape still does.
+	// backdrop does not close it; Escape runs OnEscape or OnClose.
 	Alert bool
 	// Key identifies the dialog among overlays; set it when several dialogs
 	// can be open in turn.
