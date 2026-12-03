@@ -54,6 +54,7 @@ type options struct {
 	unmodified    bool
 	alpha         bool
 	swatchField   bool
+	inputKey      string
 	onSubmit      func(string)
 	onPaste       func() bool
 	rowAction     *rowAction
@@ -92,9 +93,12 @@ var (
 	Default = WithVariant(VariantDefault)
 	// Secondary fills a button or badge with Secondary.
 	Secondary = WithVariant(VariantSecondary)
-	// Outline draws a bordered button or badge.
+	// Outline draws a bordered button or badge. On a text field, select
+	// trigger or other field it keeps the border when Theme.GhostFields is set.
 	Outline = WithVariant(VariantOutline)
-	// Ghost draws a button without a fill until hovered.
+	// Ghost draws a button without a fill until hovered. On a text field,
+	// select trigger or other field it replaces the border with a Muted fill,
+	// as Theme.GhostFields does for every field.
 	Ghost = WithVariant(VariantGhost)
 	// Destructive tints a button or badge with Destructive.
 	Destructive = WithVariant(VariantDestructive)
@@ -169,6 +173,10 @@ var AllowUnmodified Option = func(o *options) { o.unmodified = true }
 // inserts a newline. The Enter that confirms an input method composition does
 // not submit.
 func OnSubmit(f func(string)) Option { return func(o *options) { o.onSubmit = f } }
+
+// InputKey keys the text input of a TextField, so Window.Focus can move focus
+// to it.
+func InputKey(key string) Option { return func(o *options) { o.inputKey = key } }
 
 // OnPaste runs when the user pastes into a TextField or TextArea, before the
 // clipboard text is inserted; returning true skips the insertion. See

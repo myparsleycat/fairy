@@ -173,7 +173,7 @@ func ColorPicker(id string, value fairy.Color, onChange func(c fairy.Color, fina
 			fairy.Text(hexText).Font(t.MonoFont).Grow(1).MinW(0).NoWrap(),
 		).H(controlHeight(o.size)).PadXY(8, 0).Gap(8).Align(fairy.Center).MinW(112)
 	}
-	trigger.Radius(t.RadiusLg()).Fill(fieldFill()).Border(1, t.Input).FontSize(t.FontSize).
+	fieldSurface(trigger, o, t.Input).Radius(t.RadiusLg()).FontSize(t.FontSize).
 		Animate(motion.Fast).Role(fairy.RoleComboBox).Label(label)
 	if o.tooltip != "" {
 		trigger.Tooltip(o.tooltip)

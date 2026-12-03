@@ -52,6 +52,47 @@ func fieldFill() fairy.Color {
 	return fairy.Transparent
 }
 
+// ghostFill is the fill of a Ghost button under the pointer and of a Ghost
+// field at rest.
+func ghostFill() fairy.Color {
+	if current.Dark {
+		return alpha(current.Muted, 0.5)
+	}
+	return current.Muted
+}
+
+// ghostField reports whether a field takes the Ghost look: its own Ghost or
+// Outline option decides, else the theme's GhostFields.
+func ghostField(o options) bool {
+	if o.variantSet {
+		return o.variant == VariantGhost
+	}
+	return current.GhostFields
+}
+
+// fieldSurface gives e the fill and border of a field: border when outlined,
+// a Muted fill without a border when Ghost.
+func fieldSurface(e *fairy.El, o options, border fairy.Color) *fairy.El {
+	if ghostField(o) {
+		return e.Fill(ghostFill()).Border(1, fairy.Transparent)
+	}
+	return e.Fill(fieldFill()).Border(1, border)
+}
+
+// fieldHover gives a clickable field, such as a select trigger, its fill
+// under the pointer.
+func fieldHover(e *fairy.El, o options) {
+	t := &current
+	switch {
+	case ghostField(o) && t.Dark:
+		e.HoverFill(t.Muted)
+	case ghostField(o):
+		e.HoverFill(t.SecondaryHover)
+	case t.Dark:
+		e.HoverFill(alpha(t.Input, 0.5))
+	}
+}
+
 type buttonColors struct{ fill, hover, text, hoverText, border fairy.Color }
 
 func variantColors(v Variant) buttonColors {
@@ -65,11 +106,7 @@ func variantColors(v Variant) buttonColors {
 		}
 		return buttonColors{t.Background, t.Muted, t.Foreground, t.Foreground, t.Border}
 	case VariantGhost:
-		hover := t.Muted
-		if t.Dark {
-			hover = alpha(t.Muted, 0.5)
-		}
-		return buttonColors{fairy.Transparent, hover, fairy.Color{}, t.Foreground, fairy.Transparent}
+		return buttonColors{fairy.Transparent, ghostFill(), fairy.Color{}, t.Foreground, fairy.Transparent}
 	case VariantDestructive:
 		if t.Dark {
 			return buttonColors{alpha(t.Destructive, 0.2), alpha(t.Destructive, 0.3), t.Destructive, fairy.Color{}, fairy.Transparent}
@@ -548,7 +585,7 @@ func KbdChord(c keyboard.Chord) *fairy.El {
 // fieldBox styles e as the box of a text field or select trigger.
 func fieldBox(e *fairy.El, o options) *fairy.El {
 	t := &current
-	e.Radius(t.RadiusLg()).Fill(fieldFill()).Border(1, t.Border).FocusBorder(t.Ring).
+	fieldSurface(e, o, t.Border).Radius(t.RadiusLg()).FocusBorder(t.Ring).
 		FocusRing(3, alpha(t.Ring, 0.5)).Animate(motion.Fast).FontSize(t.FontSize)
 	if o.invalid {
 		invalidRing(e)
@@ -562,6 +599,13 @@ func fieldBox(e *fairy.El, o options) *fairy.El {
 	}
 	return e
 }
+
+// FieldBox gives e the box of a TextField: its fill, border, radius, focus
+// border and ring, and font size, following Ghost, Outline and
+// Theme.GhostFields. It is for an Input that needs handlers TextField does not
+// take; call FocusWithin on a box that wraps the Input. Invalid and Disabled
+// apply as on a TextField.
+func FieldBox(e *fairy.El, opts ...Option) *fairy.El { return fieldBox(e, build(opts)) }
 
 // TextField is a single-line text input.
 func TextField(value string, onChange func(string), opts ...Option) *fairy.El {
@@ -577,6 +621,9 @@ func TextField(value string, onChange func(string), opts ...Option) *fairy.El {
 	}
 	if o.disabled {
 		in = fairy.Text(value).Grow(1).MinW(0).Ellipsis().Role(fairy.RoleEdit).Disabled(true)
+	}
+	if o.inputKey != "" {
+		in.Key(o.inputKey)
 	}
 	if o.label != "" {
 		in.Label(o.label)

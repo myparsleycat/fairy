@@ -71,6 +71,9 @@ type Theme struct {
 	SurfaceAlpha float32
 	// ScrimBlur is the backdrop blur of the scrim behind dialogs.
 	ScrimBlur float32
+	// GhostFields gives text fields, select triggers and other fields a Muted
+	// fill instead of a border. A field's Outline or Ghost option overrides it.
+	GhostFields bool
 	// Font is the family of the window's text; empty uses the window's font.
 	// shadcn/ui apps often ship their own, which the app registers with
 	// fairy.RegisterFont and names here.

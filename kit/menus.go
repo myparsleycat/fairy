@@ -546,6 +546,17 @@ func ContextMenu(id string, target *fairy.El, items func() []MenuItem, opts ...O
 	return target
 }
 
+// SelectTrigger is the closed look of a Select showing label, or Placeholder
+// when label is empty, as the trigger of a DropdownMenu whose items mix
+// choices with actions, such as one that adds a choice.
+func SelectTrigger(label string, opts ...Option) *fairy.El {
+	o := build(opts)
+	if label == "" {
+		return selectTrigger(o.placeholder, true, o).Role(fairy.RoleButton)
+	}
+	return selectTrigger(label, false, o).Role(fairy.RoleButton)
+}
+
 // selectTrigger is the closed look of Select, Combobox and DatePicker.
 func selectTrigger(label string, placeholder bool, o options) *fairy.El {
 	t := &current
@@ -557,8 +568,8 @@ func selectTrigger(label string, placeholder bool, o options) *fairy.El {
 	if o.size == SizeSmall || o.size == SizeXS {
 		h, radius = 28, t.RadiusMd()
 	}
-	e := fairy.Row().H(h).PadEdges(0, 8, 0, 10).Gap(6).Align(fairy.Center).Shrink(0).
-		Radius(radius).Fill(fieldFill()).Border(1, t.Input).FontSize(t.FontSize).LineHeight(t.FontSize * 20 / 14).
+	e := fieldSurface(fairy.Row(), o, t.Input).H(h).PadEdges(0, 8, 0, 10).Gap(6).Align(fairy.Center).Shrink(0).
+		Radius(radius).FontSize(t.FontSize).LineHeight(t.FontSize * 20 / 14).
 		Animate(motion.Fast).Role(fairy.RoleComboBox)
 	if o.label != "" {
 		e.Label(o.label)
@@ -573,9 +584,7 @@ func selectTrigger(label string, placeholder bool, o options) *fairy.El {
 	if o.disabled {
 		return e.Opacity(0.5).Isolate().Cursor(fairy.CursorNotAllowed).Disabled(true)
 	}
-	if t.Dark {
-		e.HoverFill(alpha(t.Input, 0.5))
-	}
+	fieldHover(e, o)
 	return focusRing(e).Focusable().Cursor(fairy.CursorPointer)
 }
 

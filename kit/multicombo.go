@@ -62,8 +62,9 @@ func MultiCombobox(id string, values []string, items []Item, onChange func([]str
 		chips.Child(multiComboChip(st, v, label, o.disabled, func() { toggle(v) }).Key(v))
 	}
 	field := fairy.Row(chips, fairy.Icon(lucide.ChevronDown).Size(16, 16).Shrink(0).Color(t.MutedForeground)).
-		MinH(h).Gap(6).Align(fairy.Center).Shrink(0).Radius(radius).Fill(fieldFill()).Border(1, t.Input).
+		MinH(h).Gap(6).Align(fairy.Center).Shrink(0).Radius(radius).
 		FontSize(t.FontSize).Animate(motion.Fast).Role(fairy.RoleComboBox)
+	fieldSurface(field, o, t.Input)
 	if len(values) == 0 {
 		field.PadEdges(0, 8, 0, 10)
 		chips.Child(fairy.Text(o.placeholder).Color(t.MutedForeground).Grow(1).MinW(0).Ellipsis())
@@ -81,9 +82,7 @@ func MultiCombobox(id string, values []string, items []Item, onChange func([]str
 		st.report(o, "")
 		return field.Opacity(0.5).Isolate().Cursor(fairy.CursorNotAllowed).Disabled(true)
 	}
-	if t.Dark {
-		field.HoverFill(alpha(t.Input, 0.5))
-	}
+	fieldHover(field, o)
 
 	matching, shown := comboMatches(items, st.query)
 	st.highlight = min(st.highlight, max(len(shown)-1, 0))
