@@ -26,16 +26,17 @@ type DialogProps struct {
 	// confirmation.
 	Width float32
 	Size  Size
-	// OnClose runs on Escape, a click on the backdrop or the close button.
-	// Without it the dialog can only be closed by its actions.
+	// OnClose runs on Escape, the close button or, unless Alert is set, a click
+	// on the backdrop. Without it the dialog can only be closed by its actions.
 	OnClose func()
 	// OnEscape runs on Escape in place of OnClose, for a dialog that only its
 	// actions close otherwise or whose Escape does something else.
 	OnEscape func()
-	// HideCloseButton keeps Escape and backdrop dismissal without displaying an X, as in an alert dialog.
+	// HideCloseButton keeps Escape and backdrop dismissal without displaying an X.
 	HideCloseButton bool
 	// Alert lays the dialog out as shadcn/ui's AlertDialog: the title on a 24px
-	// line, 6px above the description, and no close button.
+	// line, 6px above the description, and no close button. A click on the
+	// backdrop does not close it; Escape still does.
 	Alert bool
 	// Key identifies the dialog among overlays; set it when several dialogs
 	// can be open in turn.
@@ -127,7 +128,7 @@ func dialog(p DialogProps, viewWidth, viewHeight float32) *fairy.El {
 	}
 	backdrop := fairy.Box(panel).Key(key).Center().PadEdges(16+t.DialogTopInset, 16, 16, 16).Fill(t.Scrim).Role(fairy.RoleNone).
 		BackdropBlur(t.ScrimBlur).Enter(fairy.Fade().With(motion.Popup)).Exit(fairy.Fade().With(motion.Popup))
-	if p.OnClose != nil {
+	if p.OnClose != nil && !p.Alert {
 		backdrop.OnClick(p.OnClose)
 	}
 	return backdrop
