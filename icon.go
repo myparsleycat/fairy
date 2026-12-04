@@ -90,19 +90,14 @@ func measureIcon(e *El, width float32, exact bool) (float32, float32) {
 	return sz * vw / max(vh, 1), sz
 }
 
-// paintIcon draws the icon in box, the element's snapped box, less its border
-// as drawn and its padding rounded to whole pixels on each side. With equal
-// padding the icon keeps the center of box, as does the circle of an Arc or
-// Spinner whose square, as circleBounds takes it, is the same box.
+// paintIcon draws the icon in the content box of box, the element's snapped
+// box. With equal padding the icon keeps the center of box, as does the
+// circle of an Arc or Spinner with the same box.
 func (w *Window) paintIcon(e *El, box [4]float32, color Color, clip [4]float32, opacity float32) bool {
 	if e.vec == nil {
 		return true
 	}
-	s := w.scale
-	px := func(v float32) float32 { return float32(math.Round(float64(v * s))) }
-	in, pad := w.innerBox(e, box), e.style.Padding
-	l, t := px(pad.Left), px(pad.Top)
-	dst := [4]float32{in[0] + l, in[1] + t, in[2] - l - px(pad.Right), in[3] - t - px(pad.Bottom)}
+	dst := w.contentBox(e, box)
 	pw, ph := int(dst[2]), int(dst[3])
 	if pw <= 0 || ph <= 0 || !render.Fits(pw, ph) {
 		return true
@@ -135,14 +130,15 @@ func (w *Window) paintIcon(e *El, box [4]float32, color Color, clip [4]float32, 
 	return true
 }
 
-func (w *Window) paintArc(e *El, box geom.Rect, color Color, clip [4]float32, opacity float32) {
+// paintArc draws e's arc size across, the smaller side of its content at
+// layout size, on the middle of box, its content box as drawn.
+func (w *Window) paintArc(e *El, box geom.Rect, size float32, color Color, clip [4]float32, opacity float32) {
 	a := e.arc
 	start, sweep := a.start, a.sweep
 	if m := e.motion; m != nil && e.state != nil {
 		v := w.animate(e.state, animArc, 2, 0.0005, [4]float32{start, sweep}, *m)
 		start, sweep = v[0], max(v[1], 0)
 	}
-	size := min(box.W, box.H)
 	if sweep <= 0 || size <= 0 {
 		return
 	}
@@ -165,13 +161,11 @@ func (w *Window) paintArc(e *El, box geom.Rect, color Color, clip [4]float32, op
 }
 
 // circleBounds returns the device bounds of a circle d across in the middle
-// of box. The square around the circle snaps as rects do, and the circle,
-// still d across, is centered on it, so it lines up with an Icon whose box is
-// that square.
+// of box, the element's content box as drawn, whose edges are whole pixels.
 func (w *Window) circleBounds(box geom.Rect, d float32) [4]float32 {
-	b := w.snap(geom.Rect{X: box.X + (box.W-d)/2, Y: box.Y + (box.H-d)/2, W: d, H: d})
-	n := d * w.scale
-	return [4]float32{b[0] + (b[2]-n)/2, b[1] + (b[3]-n)/2, n, n}
+	s := w.scale
+	n := d * s
+	return [4]float32{(box.X+box.W/2)*s - n/2, (box.Y+box.H/2)*s - n/2, n, n}
 }
 
 // paintSpinner draws Lucide's loader-circle, M21 12a9 9 0 1 1-6.219-8.56 with
@@ -179,9 +173,9 @@ func (w *Window) circleBounds(box geom.Rect, d float32) [4]float32 {
 // to 0.1π, turned once per second like CSS animate-spin. It asks for frames at
 // up to 60 per second rather than animating, so a spinner left on screen does
 // not repaint the window at the full refresh rate. A Stroke width replaces the
-// line width and keeps the ring's outer edge in place.
-func (w *Window) paintSpinner(e *El, box geom.Rect, color Color, clip [4]float32, opacity float32) {
-	size := min(box.W, box.H)
+// line width and keeps the ring's outer edge in place. Size and box are as
+// for paintArc.
+func (w *Window) paintSpinner(e *El, box geom.Rect, size float32, color Color, clip [4]float32, opacity float32) {
 	if size <= 0 {
 		return
 	}

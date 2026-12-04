@@ -182,7 +182,7 @@ func tipTiming() tooltip.Timing {
 func (w *Window) showTooltip() {
 	for _, e := range w.hoverPath {
 		if tip := w.tipOf(e); tip != "" {
-			anchor := geom.Rect{X: e.absX, Y: e.absY, W: e.w, H: e.h}
+			anchor := w.gridRect(e)
 			w.tip.Show(tip, anchor, geom.Side(e.tipSide), e.tipSideSet, time.Now(), tipTiming())
 			w.invalidate()
 			return

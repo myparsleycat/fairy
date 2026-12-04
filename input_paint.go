@@ -75,7 +75,9 @@ func (g *inputGeom) fromDisplay(d int) int {
 
 var defaultSelection = HexA(0x3b82f659)
 
-func (w *Window) paintInput(e *El, content geom.Rect, clip geom.Rect, textColor Color, opacity float32) bool {
+// paintInput draws e's text in content, its content box as drawn. Multiline
+// text wraps at wrapW, the content's layout width.
+func (w *Window) paintInput(e *El, content geom.Rect, wrapW float32, clip geom.Rect, textColor Color, opacity float32) bool {
 	st := w.editOf(e)
 	st.Sync(e.input.value)
 	props := e.input
@@ -116,7 +118,7 @@ func (w *Window) paintInput(e *El, content geom.Rect, clip geom.Rect, textColor 
 	layoutW := text.Unbounded
 	if props.multiline {
 		style.NoWrap = false
-		layoutW = content.W * s
+		layoutW = wrapW * s
 	} else {
 		style.NoWrap = true
 		style.Align = text.AlignStart

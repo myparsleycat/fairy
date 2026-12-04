@@ -93,10 +93,10 @@ func (w *Window) selTexts() []*El {
 func (w *Window) textLayout(e *El) (*text.Layout, float32, float32) {
 	s := w.scale
 	pad := e.padding()
-	cx, cy := e.absX+pad.Left, e.absY+pad.Top
+	c := w.contentBox(e, w.snap(w.gridRect(e)))
 	cw, ch := max(e.w-pad.Left-pad.Right, 0), max(e.h-pad.Top-pad.Bottom, 0)
 	l := w.ts.Layout(e.text, w.elTextStyle(e), cw*s)
-	ty := cy * s
+	ty := c[1]
 	if j := e.style.Justify; j == JustifyCenter || j == JustifyEnd {
 		_, th := l.Size()
 		free := ch*s - th
@@ -105,7 +105,7 @@ func (w *Window) textLayout(e *El) (*text.Layout, float32, float32) {
 		}
 		ty += max(free, 0)
 	}
-	return l, cx * s, ty
+	return l, c[0], ty
 }
 
 // selPosAt returns the text position nearest to window point (x, y) among

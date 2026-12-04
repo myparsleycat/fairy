@@ -18,6 +18,8 @@ func (w *Window) placeScrollBar(e *El, vis geom.Rect, vertical bool) {
 	st := e.effectiveScrollBarStyle()
 	thick, inset := st.Thickness, st.Inset
 	var track, thumb geom.Rect
+	// The track keeps to the edges of the box as drawn.
+	g := w.gridRect(e)
 	if s := e.state; s != nil {
 		if vertical && s.ScrollY != s.BarScroll || !vertical && s.ScrollX != s.BarScrollX {
 			s.ScrolledAt = w.now()
@@ -28,7 +30,7 @@ func (w *Window) placeScrollBar(e *El, vis geom.Rect, vertical bool) {
 	}
 	if vertical {
 		end := min(st.TrackInset, max(0, (n.H-1)/2))
-		track = geom.Rect{X: e.absX + n.W - thick - inset, Y: e.absY + end, W: thick, H: n.H - 2*end}
+		track = geom.Rect{X: g.X + g.W - thick - inset, Y: g.Y + end, W: thick, H: g.H - 2*end}
 		th := scroll.ThumbLength(track.H, n.H, n.ContentH)
 		// A thumb whose length changes while the view
 		// holds still (rows measured, content added) glides to its new length;
@@ -46,7 +48,7 @@ func (w *Window) placeScrollBar(e *El, vis geom.Rect, vertical bool) {
 		thumb = geom.Rect{X: track.X, Y: track.Y + pos, W: thick, H: th}
 	} else {
 		end := min(st.TrackInset, max(0, (n.W-1)/2))
-		track = geom.Rect{X: e.absX + end, Y: e.absY + n.H - thick - inset, W: n.W - 2*end, H: thick}
+		track = geom.Rect{X: g.X + end, Y: g.Y + g.H - thick - inset, W: g.W - 2*end, H: thick}
 		tw := scroll.ThumbLength(track.W, n.W, n.ContentW)
 		pos := scroll.ThumbPos(track.W, tw, e.state.ScrollX, n.ContentW-n.W)
 		thumb = geom.Rect{X: track.X + pos, Y: track.Y, W: tw, H: thick}

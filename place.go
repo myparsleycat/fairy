@@ -13,15 +13,51 @@ import (
 	"github.com/myparsleycat/fairy/motion"
 )
 
-// snap rounds each edge of r to the nearest device pixel. Edges are quantized
-// to 1/64 pixel first, so float error from layout cannot tip a half one way
-// for one rect and the other way for another that lies on the same edge.
+// roundPx rounds v to a whole number, halves up, so that roundPx(v+n) is
+// roundPx(v)+n for any whole n. It is quantized to 1/64 first, so float error
+// from layout cannot tip a half one way for one value and the other way for
+// another that should equal it.
+func roundPx(v float32) float32 { return float32(math.Floor(math.Round(float64(v)*64)/64 + 0.5)) }
+
+// snap rounds each edge of r to the nearest device pixel.
 func (w *Window) snap(r geom.Rect) [4]float32 {
 	s := w.scale
-	round := func(v float32) float32 { return float32(math.Round(math.Round(float64(v)*64) / 64)) }
-	x0, y0 := round(r.X*s), round(r.Y*s)
-	x1, y1 := round((r.X+r.W)*s), round((r.Y+r.H)*s)
+	x0, y0 := roundPx(r.X*s), roundPx(r.Y*s)
+	x1, y1 := roundPx((r.X+r.W)*s), roundPx((r.Y+r.H)*s)
 	return [4]float32{x0, y0, x1 - x0, y1 - y0}
+}
+
+// devFrame is where a parent's children are drawn: its box in device pixels,
+// less its scroll offset, and its size in layout pixels.
+type devFrame struct {
+	x, y, w, h       float32
+	lw, lh           float32
+	scrollX, scrollY bool
+}
+
+// edge returns the device position of a child's edge at layout offset v from
+// the frame's start on one axis. The offset is rounded from the nearer edge
+// of the parent, so a child keeps its distance from that edge wherever the
+// parent lies, and one centered keeps the parent's center, or half a pixel
+// past it when its size and the parent's cannot share one. On an axis that
+// scrolls, offsets are rounded from the start.
+func edge(start, size, layoutSize, v, s float32, scrolls bool) float32 {
+	if scrolls || v <= layoutSize/2 {
+		return start + roundPx(v*s)
+	}
+	return start + size + roundPx((v-layoutSize)*s)
+}
+
+// gridRect is e's box as drawn, in layout pixels: its device box from place.
+func (w *Window) gridRect(e *El) geom.Rect {
+	s := w.scale
+	return geom.Rect{X: e.dev[0] / s, Y: e.dev[1] / s, W: e.dev[2] / s, H: e.dev[3] / s}
+}
+
+// windowFrame is the frame of the root and of each layer: the whole window.
+func (w *Window) windowFrame() devFrame {
+	wr := w.windowRect()
+	return devFrame{w: float32(w.width), h: float32(w.height), lw: wr.W, lh: wr.H}
 }
 
 func (w *Window) devRect(r geom.Rect) [4]float32 {
@@ -109,7 +145,7 @@ func (w *Window) placeAll() {
 			w.growPass(l.root)
 		}
 	}
-	w.place(w.root, 0, 0, wr)
+	w.place(w.root, 0, 0, w.windowFrame(), wr)
 	rootChrome := len(w.chromeHits)
 	w.chromeTop = max(w.topChromeBottom(w.chromeHits, wr), w.layerChromeTop)
 	area := geom.Rect{X: 0, Y: w.chromeTop, W: wr.W, H: wr.H - w.chromeTop}
@@ -122,9 +158,10 @@ func (w *Window) placeAll() {
 				l.hidden = true
 				continue
 			}
-			ar := geom.Rect{X: a.absX, Y: a.absY, W: a.w, H: a.h}
+			// The anchor as drawn, which the popover's edges are rounded against.
+			ar := w.gridRect(a)
 			if o := l.pop.opts; o.AtPoint {
-				ar = geom.Rect{X: a.absX + o.X, Y: a.absY + o.Y, W: 0, H: 0}
+				ar = geom.Rect{X: ar.X + o.X, Y: ar.Y + o.Y, W: 0, H: 0}
 			}
 			// A scrolling popover is cut to the room on its roomier side, as
 			// Floating UI's size middleware sets --available-height.
@@ -156,7 +193,7 @@ func (w *Window) placeAll() {
 			n.X, n.Y = 0, 0
 		}
 		l.focusStart = len(w.focusables)
-		w.place(l.root, 0, 0, wr)
+		w.place(l.root, 0, 0, w.windowFrame(), wr)
 		l.focusEnd = len(w.focusables)
 	}
 	w.layerChromeTop = w.topChromeBottom(w.chromeHits[rootChrome:], wr)
@@ -319,7 +356,7 @@ func (w *Window) animate(s *elState, p animProp, n int, eps float32, target [4]f
 	return v
 }
 
-func (w *Window) place(e *El, ox, oy float32, clip geom.Rect) {
+func (w *Window) place(e *El, ox, oy float32, f devFrame, clip geom.Rect) {
 	e.culled = true
 	e.inChrome, e.excludeChrome = e.windowChrome, e.chromeExclude
 	if p := e.parent; p != nil {
@@ -361,6 +398,10 @@ func (w *Window) place(e *El, ox, oy float32, clip geom.Rect) {
 		y += d.Y
 	}
 	e.absX, e.absY, e.w, e.h = ox+x, oy+y, ew, eh
+	sc := w.scale
+	x0, y0 := edge(f.x, f.w, f.lw, x, sc, f.scrollX), edge(f.y, f.h, f.lh, y, sc, f.scrollY)
+	x1, y1 := edge(f.x, f.w, f.lw, x+ew, sc, f.scrollX), edge(f.y, f.h, f.lh, y+eh, sc, f.scrollY)
+	e.dev = [4]float32{x0, y0, max(x1-x0, 0), max(y1-y0, 0)}
 	w.placeTransform(e, enterScale)
 	if e.matchID != "" {
 		w.placeFlight(e)
@@ -400,7 +441,7 @@ func (w *Window) place(e *El, ox, oy float32, clip geom.Rect) {
 	childClip := clip
 	pinClip := clip
 	if e.clip || e.grow.clip {
-		in := w.innerBox(e, w.snap(r))
+		in := w.innerBox(e, w.snap(w.gridRect(e)))
 		s := w.scale
 		box := geom.Rect{X: in[0] / s, Y: in[1] / s, W: in[2] / s, H: in[3] / s}
 		childClip = vis.Intersect(box)
@@ -466,20 +507,25 @@ func (w *Window) place(e *El, ox, oy float32, clip geom.Rect) {
 		}
 	}
 	cx, cy := e.absX, e.absY
+	pin := devFrame{x: e.dev[0], y: e.dev[1], w: e.dev[2], h: e.dev[3], lw: ew, lh: eh}
+	kids := pin
 	if s != nil && e.kind != kindInput {
 		cx -= s.ScrollX
 		cy -= s.ScrollY
+		kids.x -= s.ScrollX * w.scale
+		kids.y -= s.ScrollY * w.scale
+		kids.scrollX, kids.scrollY = e.style.ScrollX, e.style.ScrollY
 	}
 	for _, c := range e.children {
 		if c.pinToView {
-			w.place(c, e.absX, e.absY, pinClip)
+			w.place(c, e.absX, e.absY, pin, pinClip)
 			continue
 		}
 		if v := e.virtual; v != nil && len(v.stuck) > 0 {
-			w.place(c, cx, cy, v.stickyClip(c, childClip, cy+e.padding().Top))
+			w.place(c, cx, cy, kids, v.stickyClip(c, childClip, kids, e.padding().Top, w.scale))
 			continue
 		}
-		w.place(c, cx, cy, childClip)
+		w.place(c, cx, cy, kids, childClip)
 	}
 	overY := e.style.ScrollY && n.ContentH > n.H+0.5
 	overX := e.style.ScrollX && n.ContentW > n.W+0.5
@@ -515,6 +561,8 @@ func (w *Window) placeCulled(e *El) {
 		if c.pinToView {
 			c.absX, c.absY = e.absX+n.X, e.absY+n.Y
 		}
+		// Not drawn, but a selection can still reach its text.
+		c.dev = w.devRect(geom.Rect{X: c.absX, Y: c.absY, W: c.w, H: c.h})
 		w.placeCulled(c)
 	}
 }

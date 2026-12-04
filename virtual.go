@@ -184,16 +184,18 @@ func (v *virtualList) stuckBuilt() bool {
 	return true
 }
 
-// stickyClip narrows clip, given to a row of a StickyRows list whose content
-// starts at y, so that the row does not cover the rows pinned above it.
-func (v *virtualList) stickyClip(c *El, clip geom.Rect, y float32) geom.Rect {
+// stickyClip narrows clip, given to a row of a StickyRows list whose rows
+// are placed in frame f below padding pad, so that the row does not cover
+// the rows pinned above it. The edge is rounded as the rows' edges are.
+func (v *virtualList) stickyClip(c *El, clip geom.Rect, f devFrame, pad, s float32) geom.Rect {
 	last := v.stuck[len(v.stuck)-1]
-	top := y + last.y + last.h
+	at := last.y + last.h
 	for _, row := range v.stuck {
 		if int(c.rowIndex)-1 == row.i {
-			top = y + row.clip
+			at = row.clip
 		}
 	}
+	top := edge(f.y, f.h, f.lh, pad+at, s, f.scrollY) / s
 	if top <= clip.Y {
 		return clip
 	}

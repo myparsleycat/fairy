@@ -10,7 +10,7 @@ import (
 )
 
 // A retained canvas moved by whole device pixels replays what it drew,
-// matching a fresh drawing there, and draws again when moved within a pixel.
+// matching a fresh drawing there.
 func TestCanvasRetainReplay(t *testing.T) {
 	paint := func(top float32, retain bool, calls *int) (*Window, func(float32) []render.Prim) {
 		w := newListWindow(t, nil)
@@ -46,10 +46,6 @@ func TestCanvasRetainReplay(t *testing.T) {
 			}
 		}
 		t.Fatalf("after a whole-pixel move: %d draws, prims match %v", retained, slices.Equal(got, want))
-	}
-	frame(13.5)
-	if retained != 2 {
-		t.Fatalf("a move within a pixel drew %d times, want 2", retained)
 	}
 }
 
@@ -239,6 +235,43 @@ func TestCanvasDrawsOffscreen(t *testing.T) {
 		px := img.NRGBAAt(c.x, c.y)
 		if c.opaque && (px.A < 200 || px.R != c.r || px.G != c.g || px.B != c.b) || !c.opaque && px.A > 30 {
 			t.Errorf("pixel (%d, %d) = %v", c.x, c.y, px)
+		}
+	}
+}
+
+// A canvas draws to its layout size wherever it lies, though its box as drawn
+// is rounded to device pixels, and its drawing is cut off at the inner edge of
+// its border as drawn.
+func TestCanvasSizeIsLayoutSize(t *testing.T) {
+	red := Hex(0xff0000).arr(1)
+	for i := range 8 {
+		top := float32(i) / 8
+		var cw, ch float32
+		w := newListWindow(t, func() *El {
+			return Col(Box().H(top), Canvas(func(p *Painter) {
+				cw, ch = p.Size()
+				p.Rect(0, 0, 100, 50, Hex(0xff0000))
+			}).Size(100, 50).Border(1, Hex(0x0000ff)))
+		})
+		w.scale = 1.25
+		w.build()
+		w.placeAll()
+		w.paint(w.root, 1, w.opts.TextColor)
+		if cw != 98 || ch != 48 {
+			t.Fatalf("below %v: canvas size %v x %v, want 98 x 48 inside the border", top, cw, ch)
+		}
+		var border, drawn [4]float32
+		for _, p := range w.scene.Prims {
+			switch {
+			case p.BorderColor[3] > 0:
+				b := snapWidth(1, w.scale)
+				border = [4]float32{p.Bounds[0] + b, p.Bounds[1] + b, p.Bounds[2] - 2*b, p.Bounds[3] - 2*b}
+			case p.Color == red:
+				drawn = p.Clip
+			}
+		}
+		if drawn != border {
+			t.Fatalf("below %v: drawing cut off at %v, want %v inside the border", top, drawn, border)
 		}
 	}
 }

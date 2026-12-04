@@ -2,7 +2,6 @@ package fairy
 
 import (
 	"math"
-	"slices"
 	"strconv"
 	"testing"
 
@@ -208,18 +207,23 @@ func TestScrollOffsetDuringView(t *testing.T) {
 	}
 }
 
-// Icons, arcs and spinners snap to the pixel grid as the rects around them
-// do, at any position and scale. An icon padded into an arc's box, with a
-// spinner whose larger box float error puts a hair off center, as kit's
-// ProgressCircle and IconSpinner lay them out, shares the rings' center; an
-// icon centered in a filled button shares the fill's.
-func TestIconSnapsWithItsSurroundings(t *testing.T) {
+// What is centered in a box is drawn on the center of the box as snapped to
+// device pixels, or half a pixel past it where the sizes in pixels cannot
+// share a center, the same at any position: an icon, arc or spinner, a box in
+// a box, an icon padded into an arc's box with a spinner whose larger box
+// float error puts a hair off center, as kit's ProgressCircle and IconSpinner
+// lay them out. Boxes side by side still meet without a gap, and the last
+// meets its parent's edge.
+func TestCenteredSnapsWithItsBox(t *testing.T) {
 	r := offscreenRenderer(t)
 	icon := svg.MustParse(`<svg viewBox="0 0 24 24"><rect width="24" height="24"/></svg>`)
+	fg, bg := Hex(0x000000), Hex(0xeeeeee)
+	const x, y = 1, 2
 	cases := []struct {
 		name  string
 		view  func() *El
 		prims int
+		axes  int
 	}{
 		{"ring", func() *El {
 			size := float32(18)
@@ -229,13 +233,33 @@ func TestIconSnapsWithItsSurroundings(t *testing.T) {
 				Spinner().Inset((size-spinner)/2),
 				Icon(icon).Inset(0).Pad(4.5),
 			).Size(size, size)
-		}, 3},
-		{"button", func() *El {
-			return Box(Icon(icon).Size(14, 14)).Size(26, 26).Fill(Hex(0xeeeeee)).Radius(6).Center()
-		}, 2},
+		}, 3, x | y},
+		{"icon in button", func() *El {
+			return Box(Icon(icon).Size(14, 14)).Size(26, 26).Fill(bg).Radius(6).Center()
+		}, 2, x | y},
+		{"icon in larger button", func() *El {
+			return Box(Icon(icon).Size(16, 16)).Size(36, 36).Fill(bg).Radius(6).Center()
+		}, 2, x | y},
+		{"icon in bordered box", func() *El {
+			return Box(Icon(icon).Size(14, 14)).Size(16, 16).Fill(bg).Border(1, fg).Radius(4).Center()
+		}, 2, x | y},
+		{"box in bordered box", func() *El {
+			return Box(Box().Size(6, 6).Radius(3).Fill(fg)).Size(16, 16).Fill(bg).Border(1, fg).Radius(8).Center()
+		}, 2, x | y},
+		{"spinner in button", func() *El {
+			return Box(Spinner().Size(16, 16)).Size(32, 32).Fill(bg).Radius(6).Center()
+		}, 2, x | y},
+		{"switch knob", func() *El {
+			return Box(Box().Size(16, 16).Radius(8).Fill(fg).Left(1).Top((18.4-16)/2)).
+				Size(32, 18.4).Radius(9.2).Fill(bg).Border(1, Transparent)
+		}, 2, y},
+		{"boxes side by side", func() *El {
+			return Row(Box().Grow(0.37).Fill(fg), Box().Grow(0.63).Fill(fg)).W(40.3).H(10).Fill(bg)
+		}, 3, 0},
 	}
 	for _, c := range cases {
-		for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		for _, scale := range []float32{1, 1.25, 1.5, 1.75, 2} {
+			var first [][2]float64
 			for i := range 32 {
 				off := float32(i) / 8
 				w := newListWindow(t, func() *El { return Box(c.view()).PadEdges(off, 0, 0, off*1.37) })
@@ -243,15 +267,74 @@ func TestIconSnapsWithItsSurroundings(t *testing.T) {
 				w.build()
 				w.placeAll()
 				w.paint(w.root, 1, w.opts.TextColor)
-				var centers [][2]float32
+				var bs [][4]float32
 				for _, p := range w.scene.Prims {
 					if p.Kind == render.KindArc || p.Kind == render.KindGlyph || p.Kind == render.KindRect {
-						centers = append(centers, [2]float32{p.Bounds[0] + p.Bounds[2]/2, p.Bounds[1] + p.Bounds[3]/2})
+						bs = append(bs, p.Bounds)
 					}
 				}
-				if len(centers) != c.prims || slices.ContainsFunc(centers, func(p [2]float32) bool { return p != centers[0] }) {
-					t.Fatalf("%s at scale %v offset %v: centers %v, want %d equal", c.name, scale, off, centers, c.prims)
+				if len(bs) != c.prims {
+					t.Fatalf("%s at scale %v offset %v: %d prims, want %d", c.name, scale, off, len(bs), c.prims)
 				}
+				var shifts [][2]float64
+				for _, b := range bs[1:] {
+					var d [2]float64
+					for a := range 2 {
+						if c.axes&(1<<a) != 0 {
+							d[a] = float64(b[a] + b[a+2]/2 - bs[0][a] - bs[0][a+2]/2)
+						}
+					}
+					shifts = append(shifts, d)
+				}
+				if i == 0 {
+					first = shifts
+				}
+				for j, d := range shifts {
+					// Circles are drawn at their exact size, so their bounds carry float error.
+					for a := range 2 {
+						if math.Abs(d[a]) > 0.5+1e-3 || math.Abs(d[a]-first[j][a]) > 1e-3 {
+							t.Fatalf("%s at scale %v offset %v: bounds %v are %v from the center of %v, %v at offset 0",
+								c.name, scale, off, bs[j+1], d, bs[0], first[j])
+						}
+					}
+				}
+				if c.axes == 0 && (bs[1][0] != bs[0][0] || bs[1][0]+bs[1][2] != bs[2][0] || bs[2][0]+bs[2][2] != bs[0][0]+bs[0][2]) {
+					t.Fatalf("%s at scale %v offset %v: bounds %v do not meet", c.name, scale, off, bs)
+				}
+			}
+		}
+	}
+}
+
+// A label keeps its place in a row with a fill wherever the row is: the ink
+// is as far below the fill's top edge at every position.
+func TestTextSnapsWithItsBox(t *testing.T) {
+	for _, scale := range []float32{1, 1.25} {
+		var want float64
+		for i := range 8 {
+			off := float32(i) / 8
+			el := Box(Row(Text("HHHH").Color(Hex(0x0000ff))).H(32).W(80).Center().Fill(Hex(0xff0000))).PadEdges(off, 0, 0, 0)
+			img, err := RenderImage(el, 90, 40, scale)
+			if err != nil {
+				t.Fatal(err)
+			}
+			top := -1
+			var ink, sum float64
+			for py := range img.Bounds().Dy() {
+				for px := range img.Bounds().Dx() {
+					c := img.NRGBAAt(px, py)
+					if top < 0 && c.A > 128 {
+						top = py
+					}
+					ink += float64(c.B)
+					sum += float64(c.B) * float64(py)
+				}
+			}
+			got := sum/ink - float64(top)
+			if i == 0 {
+				want = got
+			} else if math.Abs(got-want) > 0.01 {
+				t.Fatalf("scale %v offset %v: ink center %.2f below the fill's top, want %.2f as at offset 0", scale, off, got, want)
 			}
 		}
 	}

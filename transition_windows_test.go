@@ -311,3 +311,29 @@ func TestAnimateHeightCountsGrowthOnce(t *testing.T) {
 		}
 	}
 }
+
+// A popover keeps its place against its anchor as drawn, wherever the anchor
+// lies.
+func TestPopoverMeetsDrawnAnchor(t *testing.T) {
+	var first [2]float32
+	for i := range 8 {
+		off := float32(i) / 8
+		var a, pop *El
+		w := newListWindow(t, nil)
+		w.opts.View = func(cx *Cx) *El {
+			a = Box().Size(20, 20)
+			pop = Box().Size(30, 30)
+			a.Popover(pop, PopoverOptions{})
+			return Box(Box(a).Pad(2.2)).PadEdges(off, 0, 0, off+40)
+		}
+		w.scale = 1.25
+		w.build()
+		w.placeAll()
+		got := [2]float32{pop.dev[0] - a.dev[0], pop.dev[1] - (a.dev[1] + a.dev[3])}
+		if i == 0 {
+			first = got
+		} else if got != first {
+			t.Fatalf("at %v: popover %v from the anchor's left and bottom, want %v as at 0", off, got, first)
+		}
+	}
+}

@@ -20,8 +20,8 @@ import (
 // paint, as Live.Set or Window.Tick do.
 //
 // With Retain, the drawing is kept and draw runs again only when version
-// changes, when the element's size, position within a device pixel, scale or
-// opacity changes, and after Window.InvalidateSurface with its key.
+// changes, when the element's size, scale or opacity changes, and after
+// Window.InvalidateSurface with its key.
 func Canvas(draw func(p *Painter)) *El {
 	e := newEl(kindCanvas)
 	e.canvas = draw
@@ -181,13 +181,12 @@ func (p *Painter) Text(x, y float32, s string, size float32, c Color) {
 const maxRecordPixels = 4 << 20
 
 type canvasKey struct {
-	version      uint64
-	scale, w, h  float32
-	fracX, fracY float32    // the origin's position within a device pixel
-	clip         [4]float32 // the part drawn, from the origin, when not all of it
-	opacity      float32
-	atlas        int
-	tp           textProps // the font Text draws with
+	version     uint64
+	scale, w, h float32
+	clip        [4]float32 // the part drawn, from the origin, when not all of it
+	opacity     float32
+	atlas       int
+	tp          textProps // the font Text draws with
 }
 
 type canvasEntry struct {
@@ -199,16 +198,20 @@ type canvasEntry struct {
 	replays int // times prims were replayed since they were drawn
 }
 
-func (w *Window) paintCanvas(e *El, box geom.Rect, clip [4]float32, opacity float32) bool {
+// paintCanvas draws e's canvas in box, its content box as drawn, to its
+// content's layout size, width by height.
+func (w *Window) paintCanvas(e *El, box geom.Rect, width, height float32, clip [4]float32, opacity float32) bool {
 	if e.canvas == nil || box.W <= 0 || box.H <= 0 {
 		return true
 	}
 	s := w.scale
-	ox, oy := box.X*s, box.Y*s
-	full := [4]float32{ox, oy, box.W * s, box.H * s}
+	// The content box has whole device pixel edges; rounding drops float error.
+	px := func(v float32) float32 { return float32(math.Round(float64(v * s))) }
+	ox, oy := px(box.X), px(box.Y)
+	full := [4]float32{ox, oy, px(box.W), px(box.H)}
 	visible := intersect4(clip, full)
 	p := &Painter{
-		w: w, e: e, ox: ox, oy: oy, scale: s, width: box.W, height: box.H,
+		w: w, e: e, ox: ox, oy: oy, scale: s, width: width, height: height,
 		clip: visible, opacity: opacity, ok: true,
 	}
 	if e.retain == nil {
@@ -219,9 +222,8 @@ func (w *Window) paintCanvas(e *El, box geom.Rect, clip [4]float32, opacity floa
 	if w.r != nil {
 		atlas = w.r.Atlas.Generation
 	}
-	fx, fy := ox-float32(math.Floor(float64(ox))), oy-float32(math.Floor(float64(oy)))
 	key := canvasKey{
-		version: *e.retain, scale: s, w: box.W, h: box.H, fracX: fx, fracY: fy,
+		version: *e.retain, scale: s, w: width, h: height,
 		opacity: opacity, atlas: atlas, tp: e.tp,
 	}
 	if w.canvases == nil {

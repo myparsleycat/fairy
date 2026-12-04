@@ -294,7 +294,7 @@ func (w *Window) stepGhosts() {
 		}
 		to := g.to.effective()
 		v := g.tr.Step([4]float32{to.Opacity, to.X, to.Y, to.scale()}, to.Motion, w.dt)
-		shiftTree(g.el, v[1]-g.dx, v[2]-g.dy)
+		shiftTree(g.el, v[1]-g.dx, v[2]-g.dy, w.scale)
 		g.dx, g.dy = v[1], v[2]
 		g.alpha = min(max(v[0], 0), 1)
 		g.el.ghostTransform(max(v[3], 0))
@@ -302,7 +302,7 @@ func (w *Window) stepGhosts() {
 		for _, sub := range g.subs {
 			to := sub.to.effective()
 			v := sub.tr.Step([4]float32{to.Opacity, to.X, to.Y, to.scale()}, to.Motion, w.dt)
-			shiftTree(sub.el, v[1]-sub.dx, v[2]-sub.dy)
+			shiftTree(sub.el, v[1]-sub.dx, v[2]-sub.dy, w.scale)
 			sub.dx, sub.dy = v[1], v[2]
 			sub.el.fade = min(max(v[0], 0), 1)
 			sub.el.ghostTransform(max(v[3], 0))
@@ -382,14 +382,16 @@ func (w *Window) paintGhostsOf(parent *El, ghosts []*ghost, opacity float32, col
 	return ok
 }
 
-func shiftTree(e *El, dx, dy float32) {
+func shiftTree(e *El, dx, dy, s float32) {
 	if dx == 0 && dy == 0 {
 		return
 	}
 	e.absX += dx
 	e.absY += dy
+	e.dev[0] += dx * s
+	e.dev[1] += dy * s
 	for _, c := range e.children {
-		shiftTree(c, dx, dy)
+		shiftTree(c, dx, dy, s)
 	}
 }
 

@@ -327,7 +327,7 @@ func TestInputStaleGeometry(t *testing.T) {
 	f.frame()
 	e := f.w.focusedEl()
 	content := geom.Rect{X: 0, Y: 0, W: 180, H: 60}
-	f.w.paintInput(e, content, content, Hex(0), 1)
+	f.w.paintInput(e, content, content.W, content, Hex(0), 1)
 	ctrl, none := keyboard.ModCtrl, keyboard.Mods(0)
 	f.w.scriptMods = &ctrl
 	f.w.onKeyDown(keyboard.KeyA, false, "")
@@ -362,7 +362,7 @@ func TestInputVisualHomeEnd(t *testing.T) {
 	f.frame()
 	e := f.w.focusedEl()
 	content := geom.Rect{X: 0, Y: 0, W: 180, H: 60}
-	f.w.paintInput(e, content, content, Hex(0), 1)
+	f.w.paintInput(e, content, content.W, content, Hex(0), 1)
 	st := f.w.editOf(e)
 	l := f.w.ts.Layout(st.geom.text, st.geom.style, st.geom.width)
 	if l.Lines() < 3 {
@@ -376,7 +376,7 @@ func TestInputVisualHomeEnd(t *testing.T) {
 	if end <= second || end >= len(f.value) {
 		t.Fatalf("End moved the caret to %d, want the end of the second line after %d", end, second)
 	}
-	f.w.paintInput(e, content, content, Hex(0), 1)
+	f.w.paintInput(e, content, content.W, content, Hex(0), 1)
 	_, y0, _ := l.Caret(second)
 	if _, y, _ := l.CaretAt(end, st.upstream); y != y0 {
 		t.Fatalf("caret after End drawn at y=%v, want the second line's y=%v", y, y0)

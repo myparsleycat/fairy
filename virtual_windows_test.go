@@ -268,22 +268,24 @@ func TestScrollGlideMeasured(t *testing.T) {
 // A StickyRows list pins the rows that the rows at the top of its view are
 // listed under, pushes the innermost out with the last row under it, keeps
 // the rows below from drawing over them, and reveals a row below them.
-func TestStickyRowsMeasured(t *testing.T) {
-	// Every 50 rows: a root, one row under it, and 48 rows under that one.
-	parent := func(i int) int {
-		switch i % 50 {
-		case 0:
-			return -1
-		case 1:
-			return i - 1
-		}
-		return i - i%50 + 1
+// stickyParent lists every 50 rows as a root, one row under it, and 48 rows
+// under that one.
+func stickyParent(i int) int {
+	switch i % 50 {
+	case 0:
+		return -1
+	case 1:
+		return i - 1
 	}
+	return i - i%50 + 1
+}
+
+func TestStickyRowsMeasured(t *testing.T) {
 	w := newListWindow(t, func() *El {
 		// Estimated as measured, so that moving to 975 lands there: pinned rows
 		// far above the view are still built on their own.
 		return VirtualListMeasured(200, 20, strconv.Itoa, func(int) *El { return Box().H(20) }).
-			StickyRows(parent).Key("list")
+			StickyRows(stickyParent).Key("list")
 	})
 	settle(t, w)
 
@@ -592,6 +594,29 @@ func TestRowVersionMeasuredResize(t *testing.T) {
 	for _, width := range []int{200, 80} {
 		if got, want := heights(true, width), heights(false, width); got != want {
 			t.Fatalf("versioned row at width %d is %v tall, want %v", width, got, want)
+		}
+	}
+}
+
+// A row scrolled under the pinned rows of a StickyRows list is cut off where
+// the last pinned row is drawn, at any scroll offset and scale.
+func TestStickyRowsClipMeetsPinnedRow(t *testing.T) {
+	for i := range 8 {
+		w := newListWindow(t, func() *El {
+			return VirtualListMeasured(200, 20, strconv.Itoa, func(int) *El { return Box().H(20) }).
+				StickyRows(stickyParent).PadEdges(0.3, 0, 0, 0)
+		})
+		w.scale = 1.25
+		settle(t, w)
+		// Near 975 row 1, pinned, slides up with the rows under it, which end at
+		// 1000, and row 50 below it is cut off at its bottom.
+		y := 975.3 + float32(i)/8
+		w.root.state.MoveY(y)
+		settle(t, w)
+		pinned, under := w.findKey("1"), w.findKey("50")
+		p, c := w.snap(w.gridRect(pinned)), w.snap(under.clipR)
+		if c[1] != p[1]+p[3] {
+			t.Fatalf("at %v: row 50 cut off at %v, want %v where pinned row 1 ends", y, c[1], p[1]+p[3])
 		}
 	}
 }

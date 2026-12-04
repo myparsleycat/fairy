@@ -278,6 +278,7 @@ type El struct {
 	popSide      uint8
 	popOX, popOY float32
 	clipR        geom.Rect
+	dev          [4]float32 // the box as drawn, in device pixels: x, y, width, height
 	culled       bool
 	state        *elState
 }

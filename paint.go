@@ -66,7 +66,7 @@ func (w *Window) paint(e *El, opacity float32, inheritedColor Color) bool {
 		}
 		return ok
 	}
-	r := geom.Rect{X: e.absX, Y: e.absY, W: e.w, H: e.h}
+	r := w.gridRect(e)
 	clip := e.clipR
 	ok := true
 	s := w.scale
@@ -250,7 +250,10 @@ func (w *Window) paint(e *El, opacity float32, inheritedColor Color) bool {
 	}
 
 	pad := e.padding()
-	content := geom.Rect{X: r.X + pad.Left, Y: r.Y + pad.Top, W: max(r.W-pad.Left-pad.Right, 0), H: max(r.H-pad.Top-pad.Bottom, 0)}
+	cb := w.contentBox(e, box)
+	content := geom.Rect{X: cb[0] / s, Y: cb[1] / s, W: cb[2] / s, H: cb[3] / s}
+	// What is measured or wraps to the content's width takes its layout size.
+	lw, lh := max(e.w-pad.Left-pad.Right, 0), max(e.h-pad.Top-pad.Bottom, 0)
 
 	outerClip := w.scene.Clip
 	var inner, innerRadii [4]float32
@@ -295,17 +298,17 @@ func (w *Window) paint(e *El, opacity float32, inheritedColor Color) bool {
 	case kindImage:
 		w.paintImage(e, content, radii, devClip, opacity)
 	case kindInput:
-		ok = w.paintInput(e, content, clip, textColor, opacity) && ok
+		ok = w.paintInput(e, content, lw, clip, textColor, opacity) && ok
 	case kindIcon:
 		ok = w.paintIcon(e, box, textColor, devClip, opacity) && ok
 	case kindSpinner:
-		w.paintSpinner(e, content, textColor, devClip, opacity)
+		w.paintSpinner(e, content, min(lw, lh), textColor, devClip, opacity)
 	case kindArc:
-		w.paintArc(e, content, textColor, devClip, opacity)
+		w.paintArc(e, content, min(lw, lh), textColor, devClip, opacity)
 	case kindSurface:
 		w.paintSurface(e, content, radii, devClip, opacity)
 	case kindCanvas:
-		ok = w.paintCanvas(e, content, devClip, opacity) && ok
+		ok = w.paintCanvas(e, content, lw, lh, devClip, opacity) && ok
 	case kindEmbed:
 		w.paintEmbed(e, content, radii, devClip, opacity)
 	}
@@ -350,6 +353,16 @@ func (w *Window) innerBox(e *El, box [4]float32) [4]float32 {
 	s := w.scale
 	t, r, b, l := snapWidth(e.border.Top, s), snapWidth(e.border.Right, s), snapWidth(e.border.Bottom, s), snapWidth(e.border.Left, s)
 	return [4]float32{box[0] + l, box[1] + t, max(box[2]-l-r, 0), max(box[3]-t-b, 0)}
+}
+
+// contentBox is innerBox less e's padding rounded to whole pixels on each
+// side, so that equal padding keeps the center of box.
+func (w *Window) contentBox(e *El, box [4]float32) [4]float32 {
+	s := w.scale
+	px := func(v float32) float32 { return float32(math.Round(float64(v * s))) }
+	in, pad := w.innerBox(e, box), e.style.Padding
+	l, t := px(pad.Left), px(pad.Top)
+	return [4]float32{in[0] + l, in[1] + t, max(in[2]-l-px(pad.Right), 0), max(in[3]-t-px(pad.Bottom), 0)}
 }
 
 // edgeFeather is how far ScrollEdgeFade fades each edge (top, right,
