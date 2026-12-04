@@ -297,7 +297,7 @@ func (w *Window) paint(e *El, opacity float32, inheritedColor Color) bool {
 	case kindInput:
 		ok = w.paintInput(e, content, clip, textColor, opacity) && ok
 	case kindIcon:
-		ok = w.paintIcon(e, content, textColor, devClip, opacity) && ok
+		ok = w.paintIcon(e, box, textColor, devClip, opacity) && ok
 	case kindSpinner:
 		w.paintSpinner(e, content, textColor, devClip, opacity)
 	case kindArc:

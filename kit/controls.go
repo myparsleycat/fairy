@@ -539,8 +539,10 @@ func circleIndicator(size, stroke float32, icon *svg.Vector, fill *fairy.El) *fa
 	e := fairy.Box(fairy.Arc(0, 2*math.Pi).Stroke(stroke).Color(current.Border).Inset(0), fill).
 		Size(size, size).Shrink(0).Center().Color(current.MutedForeground).Role(fairy.RoleProgressBar)
 	// Half the size, shrunk to two thirds of the opening inside a thick ring.
+	// The icon takes the ring's box, padded down to that size, so it is drawn
+	// on the same pixel-aligned center as the ring.
 	if s := min(size/2, (size-2*stroke)*2/3); icon != nil && s > 0 {
-		e.Child(fairy.Icon(icon).Size(s, s).Color(current.Foreground))
+		e.Child(fairy.Icon(icon).Inset(0).Pad((size - s) / 2).Color(current.Foreground))
 	}
 	return e
 }

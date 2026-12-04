@@ -90,11 +90,19 @@ func measureIcon(e *El, width float32, exact bool) (float32, float32) {
 	return sz * vw / max(vh, 1), sz
 }
 
-func (w *Window) paintIcon(e *El, box geom.Rect, color Color, clip [4]float32, opacity float32) bool {
-	if e.vec == nil || box.Empty() {
+// paintIcon draws the icon in box, the element's snapped box, less its border
+// as drawn and its padding rounded to whole pixels on each side. With equal
+// padding the icon keeps the center of box, as does the circle of an Arc or
+// Spinner whose square, as circleBounds takes it, is the same box.
+func (w *Window) paintIcon(e *El, box [4]float32, color Color, clip [4]float32, opacity float32) bool {
+	if e.vec == nil {
 		return true
 	}
-	dst := w.snap(box)
+	s := w.scale
+	px := func(v float32) float32 { return float32(math.Round(float64(v * s))) }
+	in, pad := w.innerBox(e, box), e.style.Padding
+	l, t := px(pad.Left), px(pad.Top)
+	dst := [4]float32{in[0] + l, in[1] + t, in[2] - l - px(pad.Right), in[3] - t - px(pad.Bottom)}
 	pw, ph := int(dst[2]), int(dst[3])
 	if pw <= 0 || ph <= 0 || !render.Fits(pw, ph) {
 		return true
@@ -148,12 +156,22 @@ func (w *Window) paintArc(e *El, box geom.Rect, color Color, clip [4]float32, op
 		round = 1
 	}
 	w.scene.Add(render.Prim{
-		Bounds: [4]float32{(box.X + (box.W-size)/2) * s, (box.Y + (box.H-size)/2) * s, size * s, size * s},
+		Bounds: w.circleBounds(box, size),
 		Clip:   clip,
 		Color:  color.arr(opacity),
 		Params: [4]float32{start, min(sweep, 2*math.Pi), min(stroke, size/2) * s, round},
 		Kind:   render.KindArc,
 	})
+}
+
+// circleBounds returns the device bounds of a circle d across in the middle
+// of box. The square around the circle snaps as rects do, and the circle,
+// still d across, is centered on it, so it lines up with an Icon whose box is
+// that square.
+func (w *Window) circleBounds(box geom.Rect, d float32) [4]float32 {
+	b := w.snap(geom.Rect{X: box.X + (box.W-d)/2, Y: box.Y + (box.H-d)/2, W: d, H: d})
+	n := d * w.scale
+	return [4]float32{b[0] + (b[2]-n)/2, b[1] + (b[3]-n)/2, n, n}
 }
 
 // paintSpinner draws Lucide's loader-circle, M21 12a9 9 0 1 1-6.219-8.56 with
@@ -182,7 +200,7 @@ func (w *Window) paintSpinner(e *El, box geom.Rect, color Color, clip [4]float32
 		stroke = min(e.arc.stroke, d/2)
 	}
 	w.scene.Add(render.Prim{
-		Bounds: [4]float32{(box.X + (box.W-d)/2) * s, (box.Y + (box.H-d)/2) * s, d * s, d * s},
+		Bounds: w.circleBounds(box, d),
 		Clip:   clip,
 		Color:  color.arr(opacity),
 		Params: [4]float32{float32(start + 2*math.Pi*turn), sweep, stroke * s, 1},

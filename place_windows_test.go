@@ -1,8 +1,13 @@
 package fairy
 
 import (
+	"math"
+	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/myparsleycat/fairy/internal/render"
+	"github.com/myparsleycat/fairy/svg"
 )
 
 // A view that sizes one element by another's OnLayout report shows the
@@ -200,5 +205,54 @@ func TestScrollOffsetDuringView(t *testing.T) {
 	w.build()
 	if ok {
 		t.Fatal("container left out of the last build is still found")
+	}
+}
+
+// Icons, arcs and spinners snap to the pixel grid as the rects around them
+// do, at any position and scale. An icon padded into an arc's box, with a
+// spinner whose larger box float error puts a hair off center, as kit's
+// ProgressCircle and IconSpinner lay them out, shares the rings' center; an
+// icon centered in a filled button shares the fill's.
+func TestIconSnapsWithItsSurroundings(t *testing.T) {
+	r := offscreenRenderer(t)
+	icon := svg.MustParse(`<svg viewBox="0 0 24 24"><rect width="24" height="24"/></svg>`)
+	cases := []struct {
+		name  string
+		view  func() *El
+		prims int
+	}{
+		{"ring", func() *El {
+			size := float32(18)
+			spinner := size * 24 / 20
+			return Box(
+				Arc(0, 2*math.Pi).Inset(0),
+				Spinner().Inset((size-spinner)/2),
+				Icon(icon).Inset(0).Pad(4.5),
+			).Size(size, size)
+		}, 3},
+		{"button", func() *El {
+			return Box(Icon(icon).Size(14, 14)).Size(26, 26).Fill(Hex(0xeeeeee)).Radius(6).Center()
+		}, 2},
+	}
+	for _, c := range cases {
+		for _, scale := range []float32{1, 1.25, 1.5, 2} {
+			for i := range 32 {
+				off := float32(i) / 8
+				w := newListWindow(t, func() *El { return Box(c.view()).PadEdges(off, 0, 0, off*1.37) })
+				w.r, w.iconTiles, w.scale = r, map[iconKey]render.Tile{}, scale
+				w.build()
+				w.placeAll()
+				w.paint(w.root, 1, w.opts.TextColor)
+				var centers [][2]float32
+				for _, p := range w.scene.Prims {
+					if p.Kind == render.KindArc || p.Kind == render.KindGlyph || p.Kind == render.KindRect {
+						centers = append(centers, [2]float32{p.Bounds[0] + p.Bounds[2]/2, p.Bounds[1] + p.Bounds[3]/2})
+					}
+				}
+				if len(centers) != c.prims || slices.ContainsFunc(centers, func(p [2]float32) bool { return p != centers[0] }) {
+					t.Fatalf("%s at scale %v offset %v: centers %v, want %d equal", c.name, scale, off, centers, c.prims)
+				}
+			}
+		}
 	}
 }

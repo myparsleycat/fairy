@@ -13,12 +13,14 @@ import (
 	"github.com/myparsleycat/fairy/motion"
 )
 
+// snap rounds each edge of r to the nearest device pixel. Edges are quantized
+// to 1/64 pixel first, so float error from layout cannot tip a half one way
+// for one rect and the other way for another that lies on the same edge.
 func (w *Window) snap(r geom.Rect) [4]float32 {
 	s := w.scale
-	x0 := float32(math.Round(float64(r.X * s)))
-	y0 := float32(math.Round(float64(r.Y * s)))
-	x1 := float32(math.Round(float64((r.X + r.W) * s)))
-	y1 := float32(math.Round(float64((r.Y + r.H) * s)))
+	round := func(v float32) float32 { return float32(math.Round(math.Round(float64(v)*64) / 64)) }
+	x0, y0 := round(r.X*s), round(r.Y*s)
+	x1, y1 := round((r.X+r.W)*s), round((r.Y+r.H)*s)
 	return [4]float32{x0, y0, x1 - x0, y1 - y0}
 }
 
