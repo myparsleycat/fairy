@@ -4,7 +4,9 @@ package fairy
 
 import (
 	"math"
+	"slices"
 
+	"github.com/myparsleycat/fairy/internal/geom"
 	"github.com/myparsleycat/fairy/motion"
 )
 
@@ -31,6 +33,12 @@ type virtualList struct {
 	last        int
 	builtW      float32
 	cols        int
+
+	parent  func(i int) int // StickyRows
+	parents []int32         // the row each row is listed under, read when the rows are synced
+	ends    []int32         // the row after the last one listed under each row
+	extra   []int           // pinned rows built above the range
+	stuck   []stickyRow     // the rows pinned over the view
 }
 
 // VirtualList is a vertical scroll container that builds only the rows in view.
@@ -84,6 +92,112 @@ func (e *El) RowVersion(f func(i int) (version uint64, ok bool)) *El {
 		e.virtual.version = f
 	}
 	return e
+}
+
+// StickyRows pins rows of a VirtualListMeasured over the top of its view, as
+// a file tree keeps the folders of the files in view on screen. parent(i)
+// returns the row that row i is listed under, or -1; that row comes before
+// row i, and the rows listed under a row follow it directly.
+//
+// The rows pinned are the row that the first row in view is listed under,
+// the row that one is listed under, and so on, outermost at the top and each
+// below the one before; a row with rows under it is pinned once its top
+// scrolls past. The innermost slides up out of the view with the last row
+// listed under it. Rows scroll under the pinned ones without showing through
+// them, and ScrollToRow and ScrollToRowTop show a row below the rows that
+// are pinned over it. Pinned rows start below a ClipInset at the top.
+func (e *El) StickyRows(parent func(i int) int) *El {
+	if e.virtual != nil && e.virtual.estimate > 0 {
+		e.virtual.parent = parent
+	}
+	return e
+}
+
+// linkRows reads the parent of each row of a StickyRows list and finds where
+// the rows listed under each one end.
+func (v *virtualList) linkRows() {
+	if v.parent == nil {
+		return
+	}
+	v.parents, v.ends = make([]int32, v.count), make([]int32, v.count)
+	for i := range v.count {
+		p := v.parent(i)
+		if p >= i {
+			p = -1
+		}
+		v.parents[i], v.ends[i] = int32(max(p, -1)), int32(i+1)
+	}
+	for i := v.count - 1; i > 0; i-- {
+		if p := v.parents[i]; p >= 0 {
+			v.ends[p] = max(v.ends[p], v.ends[i])
+		}
+	}
+}
+
+// stickyRow is a row of a StickyRows list pinned over its view. y is where it
+// is drawn and clip where it is cut off above, in the list's content without
+// its padding.
+type stickyRow struct {
+	i          int
+	y, h, clip float32
+}
+
+// stickyStack returns the rows of a StickyRows list pinned over a view whose
+// top is at view, in the list's content without its padding, outermost first.
+func (v *virtualList) stickyStack(r *rowHeights, view float32, out []stickyRow) []stickyRow {
+	out = out[:0]
+	if v.parent == nil || len(v.parents) != v.count || len(r.h) != v.count {
+		return out
+	}
+	est := v.estimate
+	edge, want := view, -1
+	for edge < r.top(v.count, est) {
+		// The row at the edge, or the row it is listed under when it has no
+		// rows under it or starts at the edge.
+		c := r.rowAt(edge, est)
+		if int(v.ends[c]) == c+1 || r.top(c, est) >= edge {
+			c = int(v.parents[c])
+		}
+		for c >= 0 && int(v.parents[c]) != want {
+			c = int(v.parents[c])
+		}
+		if c < 0 {
+			break
+		}
+		h := r.top(c+1, est) - r.top(c, est)
+		if end := r.top(int(v.ends[c]), est); end < edge+h {
+			return append(out, stickyRow{i: c, y: end - h, h: h, clip: edge})
+		}
+		out = append(out, stickyRow{i: c, y: edge, h: h, clip: edge})
+		edge, want = edge+h, c
+	}
+	return out
+}
+
+// stuckBuilt reports whether the rows in v.stuck are among the rows built.
+func (v *virtualList) stuckBuilt() bool {
+	for _, row := range v.stuck {
+		if (row.i < v.first || row.i >= v.last) && !slices.Contains(v.extra, row.i) {
+			return false
+		}
+	}
+	return true
+}
+
+// stickyClip narrows clip, given to a row of a StickyRows list whose content
+// starts at y, so that the row does not cover the rows pinned above it.
+func (v *virtualList) stickyClip(c *El, clip geom.Rect, y float32) geom.Rect {
+	last := v.stuck[len(v.stuck)-1]
+	top := y + last.y + last.h
+	for _, row := range v.stuck {
+		if int(c.rowIndex)-1 == row.i {
+			top = y + row.clip
+		}
+	}
+	if top <= clip.Y {
+		return clip
+	}
+	return geom.Rect{X: clip.X, Y: top, W: clip.W, H: max(clip.Y+clip.H-top, 0)}
 }
 
 // Overscan sets how far beyond the view, above and below, a virtual list

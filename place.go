@@ -450,6 +450,9 @@ func (w *Window) place(e *El, ox, oy float32, clip geom.Rect) {
 			w.virtualRows(e)
 		}
 	}
+	if e.virtual != nil {
+		w.placeStickyRows(e)
+	}
 	if e.stickBottom && s != nil {
 		s.EndY = max(n.ContentH-n.H, 0)
 	}
@@ -470,6 +473,10 @@ func (w *Window) place(e *El, ox, oy float32, clip geom.Rect) {
 	for _, c := range e.children {
 		if c.pinToView {
 			w.place(c, e.absX, e.absY, pinClip)
+			continue
+		}
+		if v := e.virtual; v != nil && len(v.stuck) > 0 {
+			w.place(c, cx, cy, v.stickyClip(c, childClip, cy+e.padding().Top))
 			continue
 		}
 		w.place(c, cx, cy, childClip)

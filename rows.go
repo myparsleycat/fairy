@@ -20,6 +20,7 @@ func (w *Window) virtualContent(e *El) {
 		}
 		if !v.synced {
 			r.sync(v)
+			v.linkRows()
 			v.synced = true
 		}
 		if v.motion == nil && r.shown != nil {
@@ -207,7 +208,31 @@ func (w *Window) measuredRows(e *El) {
 	}
 	if s.RevealGlide {
 		s.Reveal = min(s.Reveal, v.count-1) // rows may have gone since the request
-		s.ScrollTY = w.revealTarget(e, s.rowTop(e), s.rowHeight(e))
+		top, h := s.revealRowSpan(e)
+		s.ScrollTY = w.revealTarget(e, top, h)
+	}
+}
+
+// placeStickyRows pins the rows of a StickyRows list over its view as it is
+// scrolled now, and puts the other rows where they are listed.
+func (w *Window) placeStickyRows(e *El) {
+	v, r := e.virtual, e.state.rows
+	if v.parent == nil || r == nil {
+		return
+	}
+	top := e.padding().Top
+	v.stuck = v.stickyStack(r, e.state.ScrollY-top+e.clipInset[0], v.stuck)
+	for _, c := range e.children {
+		i := int(c.rowIndex) - 1
+		if i < 0 || i >= len(r.h) {
+			continue
+		}
+		c.node.Y = top + r.top(i, v.estimate)
+		for _, row := range v.stuck {
+			if row.i == i {
+				c.node.Y = top + row.y
+			}
+		}
 	}
 }
 
@@ -293,8 +318,9 @@ func (w *Window) layoutMeasured(e *El, keep bool) bool {
 	view := s.ScrollY - pad.Top
 	first := r.rowAt(view-overscan, v.estimate)
 	bottom := view + n.H + overscan
+	v.stuck = v.stickyStack(r, view+e.clipInset[0], v.stuck)
 	if v.built && innerW == v.builtW && r.top(v.first, v.estimate) <= max(view, 0) &&
-		(v.last >= v.count || r.top(v.last, v.estimate) >= view+n.H) {
+		(v.last >= v.count || r.top(v.last, v.estimate) >= view+n.H) && v.stuckBuilt() {
 		return false
 	}
 	// Hold the reader's place against a row that was already measured, so
@@ -311,6 +337,29 @@ func (w *Window) layoutMeasured(e *El, keep bool) bool {
 	w.ts.BeginPass(e.id)
 	defer w.ts.EndPass()
 	changed := false
+	// Pinned rows above the range are built first, so that the rows in range
+	// are placed below their measured heights.
+	v.extra = v.extra[:0]
+	for _, row := range v.stuck {
+		if row.i >= first {
+			break
+		}
+		var h float32
+		if c := w.buildRow(e, row.i); c != nil {
+			layout.ComputeAtWidth(&c.node, innerW)
+			c.node.X = pad.Left
+			h = c.node.H
+			e.children = append(e.children, c)
+		}
+		v.extra = append(v.extra, row.i)
+		if r.h[row.i] != h {
+			r.setMeasured(row.i, h)
+			if r.shown != nil {
+				r.setShown(row.i, h)
+			}
+			changed = true
+		}
+	}
 	y := r.top(first, v.estimate)
 	i := first
 	for ; i < v.count && y < bottom; i++ {
@@ -352,24 +401,30 @@ func (w *Window) layoutMeasured(e *El, keep bool) bool {
 	return true
 }
 
-// rowTop and rowHeight return where the row being revealed lies in a
+// revealRowSpan returns where the row being revealed lies in a
 // VirtualListMeasured, by its estimated height until it has been measured.
-func (s *elState) rowTop(e *El) float32 {
-	return e.padding().Top + s.rows.top(s.Reveal, e.virtual.estimate)
-}
-
-func (s *elState) rowHeight(e *El) float32 {
-	if h := s.rows.h[s.Reveal]; h >= 0 {
-		return h
+// In a StickyRows list the span takes in the rows it is listed under, which
+// are pinned over it.
+func (s *elState) revealRowSpan(e *El) (top, h float32) {
+	v, r, i := e.virtual, s.rows, s.Reveal
+	top, h = e.padding().Top+r.top(i, v.estimate), r.h[i]
+	if h < 0 {
+		h = v.estimate
 	}
-	return e.virtual.estimate
+	if len(v.parents) == len(r.h) {
+		for p := int(v.parents[i]); p >= 0; p = int(v.parents[p]) {
+			ph := r.top(p+1, v.estimate) - r.top(p, v.estimate)
+			top, h = top-ph, h+ph
+		}
+	}
+	return top, h
 }
 
 // revealMeasured shows the row of a VirtualListMeasured being revealed, at
 // its estimated position and height until it has been measured.
 func (w *Window) revealMeasured(e *El) {
-	s := e.state
-	w.revealSpan(e, s.rowTop(e), s.rowHeight(e))
+	top, h := e.state.revealRowSpan(e)
+	w.revealSpan(e, top, h)
 }
 
 // revealSpan moves e's vertical scroll offset at once to show content from

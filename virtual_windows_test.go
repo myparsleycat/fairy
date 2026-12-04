@@ -265,6 +265,60 @@ func TestScrollGlideMeasured(t *testing.T) {
 	}
 }
 
+// A StickyRows list pins the rows that the rows at the top of its view are
+// listed under, pushes the innermost out with the last row under it, keeps
+// the rows below from drawing over them, and reveals a row below them.
+func TestStickyRowsMeasured(t *testing.T) {
+	// Every 50 rows: a root, one row under it, and 48 rows under that one.
+	parent := func(i int) int {
+		switch i % 50 {
+		case 0:
+			return -1
+		case 1:
+			return i - 1
+		}
+		return i - i%50 + 1
+	}
+	w := newListWindow(t, func() *El {
+		// Estimated as measured, so that moving to 975 lands there: pinned rows
+		// far above the view are still built on their own.
+		return VirtualListMeasured(200, 20, strconv.Itoa, func(int) *El { return Box().H(20) }).
+			StickyRows(parent).Key("list")
+	})
+	settle(t, w)
+
+	w.ScrollToRowTop("list", 10)
+	settle(t, w)
+	for _, want := range []struct {
+		row int
+		top float32
+	}{{0, 0}, {1, 20}, {10, 40}} {
+		if top, _ := rowSpan(t, w, want.row); top != want.top {
+			t.Fatalf("after revealing row 10, row %d drawn at %v, want %v", want.row, top, want.top)
+		}
+	}
+
+	// At 975 the rows under row 1 end at 1000, 25 below the top of the view.
+	w.root.state.MoveY(975)
+	settle(t, w)
+	for _, want := range []struct {
+		row       int
+		top, clip float32
+	}{{0, 0, 0}, {1, 5, 20}, {50, 25, 25}} {
+		top, _ := rowSpan(t, w, want.row)
+		c := w.root.children[slices.IndexFunc(w.root.children, func(c *El) bool { return c.key == strconv.Itoa(want.row) })]
+		if clip := c.clipR.Y - w.root.absY; top != want.top || clip != want.clip {
+			t.Fatalf("at 975, row %d drawn at %v clipped above %v, want %v clipped above %v", want.row, top, clip,
+				want.top, want.clip)
+		}
+	}
+	for _, c := range w.root.children {
+		if c.key == "49" && !c.culled {
+			t.Fatal("row 49, under the pinned rows, is not culled")
+		}
+	}
+}
+
 // A list that sticks to the bottom keeps its last row at the bottom as rows of
 // unknown height are added, until it is scrolled up.
 func TestStickToBottomMeasured(t *testing.T) {

@@ -365,6 +365,9 @@ func (w *Window) edgeFeather(e *El) [4]float32 {
 	var out [4]float32
 	if e.style.ScrollY {
 		out[0], out[2] = f(st.ScrollY), f(n.ContentH-n.H-st.ScrollY)
+		if e.virtual != nil && len(e.virtual.stuck) > 0 {
+			out[0] = 0 // rows pinned at the top stay whole
+		}
 	}
 	if e.style.ScrollX {
 		out[3], out[1] = f(st.ScrollX), f(n.ContentW-n.W-st.ScrollX)
