@@ -56,6 +56,7 @@ var (
 	pGetDoubleClickTime            = user32.NewProc("GetDoubleClickTime")
 	pGetSystemMetricsForDpi        = user32.NewProc("GetSystemMetricsForDpi")
 	pMonitorFromWindow             = user32.NewProc("MonitorFromWindow")
+	pGetMonitorInfoW               = user32.NewProc("GetMonitorInfoW")
 	pSetTimer                      = user32.NewProc("SetTimer")
 	pKillTimer                     = user32.NewProc("KillTimer")
 	pIsZoomed                      = user32.NewProc("IsZoomed")
@@ -148,6 +149,13 @@ type MINMAXINFO struct {
 	MaxPosition  POINT
 	MinTrackSize POINT
 	MaxTrackSize POINT
+}
+
+type MONITORINFO struct {
+	Size    uint32
+	Monitor RECT
+	Work    RECT
+	Flags   uint32
 }
 
 type COMPOSITIONFORM struct {
@@ -349,6 +357,12 @@ func GetSystemMetricsForDpi(idx int32, dpi uint32) int32 {
 func MonitorFromWindow(h HWND, flags uint32) HANDLE {
 	r, _, _ := pMonitorFromWindow.Call(uintptr(h), uintptr(flags))
 	return HANDLE(r)
+}
+
+func GetMonitorInfo(m HANDLE) (MONITORINFO, bool) {
+	mi := MONITORINFO{Size: uint32(unsafe.Sizeof(MONITORINFO{}))}
+	r, _, _ := pGetMonitorInfoW.Call(uintptr(m), uintptr(unsafe.Pointer(&mi)))
+	return mi, r != 0
 }
 
 func SetTimer(h HWND, id uintptr, ms uint32) { pSetTimer.Call(uintptr(h), id, uintptr(ms), 0) }

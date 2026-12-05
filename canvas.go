@@ -4,6 +4,7 @@ package fairy
 
 import (
 	"math"
+	"time"
 
 	"github.com/myparsleycat/fairy/internal/geom"
 	"github.com/myparsleycat/fairy/internal/render"
@@ -17,7 +18,7 @@ import (
 // corner of its content box; drawing is clipped to that box. Size the element
 // like a box. draw may read state that changes without a build, such as a
 // Live value or a field the app updates, as long as something asks for the
-// paint, as Live.Set or Window.Tick do.
+// paint, as Live.Set, Window.Tick or Painter.RedrawAt do.
 //
 // With Retain, the drawing is kept and draw runs again only when version
 // changes, when the element's size, scale or opacity changes, and after
@@ -86,6 +87,30 @@ func (p *Painter) StrokeRect(x, y, w, h, r, width float32, c Color) {
 
 // Circle fills a circle of radius r about (cx, cy).
 func (p *Painter) Circle(cx, cy, r float32, c Color) { p.rect(cx-r, cy-r, 2*r, 2*r, r, c, Color{}, 0) }
+
+// Shadow draws the shadow of a rectangle with corners of radius r, blurred
+// by blur pixels and grown by spread on each side, as El.Shadow does with no
+// offset. The rectangle itself is not drawn.
+func (p *Painter) Shadow(x, y, w, h, r, blur, spread float32, c Color) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	s := p.scale
+	r = min(max(r, 0), w/2, h/2) * s
+	box := [4]float32{p.ox + x*s, p.oy + y*s, w * s, h * s}
+	sh := Shadow{Blur: max(blur, 0), Spread: spread, Color: c}
+	p.add(p.w.shadowPrim(box, [4]float32{r, r, r, r}, p.clip, sh, p.opacity))
+}
+
+// Now returns the time the frame is painted at, which animations also read.
+// A drawing that changes with time computes its state from it and asks for
+// its next frame with RedrawAt.
+func (p *Painter) Now() time.Time { return p.w.now() }
+
+// RedrawAt asks the window to paint again at t. draw runs then if the canvas
+// is still drawn; a retained canvas whose version is unchanged replays its
+// drawing instead.
+func (p *Painter) RedrawAt(t time.Time) { p.w.frameAt(t) }
 
 // Arc strokes an arc of radius r about (cx, cy), from start through sweep,
 // width pixels wide and centered on the radius. A negative sweep runs

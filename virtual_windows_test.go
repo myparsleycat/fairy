@@ -138,6 +138,7 @@ func newListWindow(t testing.TB, view func() *El) *Window {
 		width:     200,
 		height:    100,
 		scale:     1,
+		dpi:       96,
 		dirty:     true,
 		needPaint: true, // keeps invalidate from reaching the missing native window
 	}

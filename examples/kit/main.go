@@ -47,6 +47,7 @@ var messages = map[string]string{
 		"images_one": "{{count}} image", "images_other": "{{count}} images",
 		"media": "Media", "animated": "Animated GIF", "rendered": "RenderImage (offscreen)",
 		"runTask": "Run task", "loading": "Downloading…", "done": "Download finished", "taskFailed": "Download failed",
+		"thinking": "Thinking", "working": "Working", "finished": "Done", "error": "Failed",
 		"mica": "Mica", "menubar": "Menu bar"
 	}`,
 	"ko": `{
@@ -69,6 +70,7 @@ var messages = map[string]string{
 		"images_other": "이미지 {{count}}개",
 		"media": "미디어", "animated": "움직이는 GIF", "rendered": "RenderImage (화면 밖)",
 		"runTask": "작업 실행", "loading": "다운로드 중…", "done": "다운로드 완료", "taskFailed": "다운로드 실패",
+		"thinking": "생각 중", "working": "작업 중", "finished": "완료", "error": "실패",
 		"mica": "Mica", "menubar": "메뉴 막대"
 	}`,
 }
@@ -104,6 +106,7 @@ type app struct {
 	cat                       *i18n.Catalog
 	accent                    fairy.Color
 	progress                  float64
+	loader                    kit.LoaderStatus
 	tree                      *kit.TreeModel[string]
 	advanced                  bool
 	sections                  [3]bool
@@ -200,6 +203,11 @@ func (a *app) view(cx *fairy.Cx) *fairy.El {
 			{Value: "light", Icon: lucide.Sun, Description: "Light"}, {Value: "dark", Icon: lucide.Moon, Description: "Dark"}}, func(v string) {
 			a.dark = v == "dark"
 			cx.Window().SetColors(a.dark, fairy.Color{}, fairy.Color{})
+		}),
+		kit.Segmented(strconv.Itoa(int(cx.Window().Zoom()*100)), []kit.Item{
+			{Value: "100", Label: "100%"}, {Value: "125", Label: "125%"}, {Value: "150", Label: "150%"}}, func(v string) {
+			n, _ := strconv.Atoi(v)
+			cx.Window().SetZoom(float32(n) / 100)
 		}),
 	).Gap(12).Align(fairy.Center).PadXY(24, 14).BorderEdges(0, 0, 1, 0, t.Border).Fill(t.Background)
 	if fairy.BackdropSupported(fairy.BackdropMica) {
@@ -588,6 +596,21 @@ func (a *app) feedback() *fairy.El {
 		).Gap(6).Wrap(),
 		fairy.Row(kit.Progress(a.progress).Grow(1), kit.ProgressCircle(a.progress, 18), kit.Spinner(18)).Gap(12).Align(fairy.Center),
 		kit.Progress(1, kit.WithTone(kit.ToneSuccess)),
+		fairy.Row(
+			kit.Segmented(strconv.Itoa(int(a.loader)), []kit.Item{
+				{Value: "0", Label: a.t("working")}, {Value: "1", Label: a.t("finished")}, {Value: "2", Label: a.t("error")},
+			}, func(v string) {
+				n, _ := strconv.Atoi(v)
+				a.loader = kit.LoaderStatus(n)
+			}),
+			kit.LatticeLoader(kit.LatticeLoaderProps{ID: "orbit", Status: a.loader, Label: a.t("thinking")}),
+			kit.LatticeLoader(kit.LatticeLoaderProps{
+				ID: "sweep", Status: a.loader, Label: a.t("thinking"), Pattern: kit.LatticeSweep(), Square: true, Glow: true,
+			}),
+			kit.LatticeLoader(kit.LatticeLoaderProps{
+				ID: "ripple", Status: a.loader, Pattern: kit.LatticeRipple(), Color: kit.T().Primary, HideTimer: true,
+			}),
+		).Gap(24).Align(fairy.Center).Wrap(),
 		fairy.Row(kit.Skeleton().Size(40, 40).Radius(20),
 			fairy.Col(kit.Skeleton().H(12).WPct(0.7), kit.Skeleton().H(12).WPct(0.45)).Gap(8).Grow(1)).Gap(12).Align(fairy.Center),
 		kit.Separator(),

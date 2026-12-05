@@ -22,9 +22,14 @@ import (
 
 // Options configures the application window.
 type Options struct {
-	Title               string
-	Width, Height       float32 // logical pixels; 0 picks 960x640
+	Title string
+	// Width, Height, MinWidth and MinHeight are in logical pixels, which
+	// Zoom also scales. A zero Width and Height pick 960x640.
+	Width, Height       float32
 	MinWidth, MinHeight float32
+	// Zoom scales the UI on top of the monitor's DPI scale; 0 or a value that
+	// is not finite means 1. See Window.SetZoom.
+	Zoom float32
 	// Frameless removes the system title bar and borders. Mark title-bar
 	// elements with DragRegion and build your own window buttons.
 	Frameless bool
@@ -58,10 +63,11 @@ type Options struct {
 	// whenever the view changes, at most about 60 frames per second, and
 	// hands each frame to OnFrame. Size it with SetHeadlessSize, drive it with
 	// the Inject methods and SetFocused, and show the pointer shape OnCursor
-	// reports. Width and Height give the first size at the system DPI. It
-	// clears to transparent instead of Background. Title bar, frame, icon,
-	// backdrop, minimum size, file drop, IME and native menu options do not
-	// apply, and the methods that move, show or activate a window do nothing.
+	// reports. Width and Height give the first size, in logical pixels at the
+	// system DPI and Zoom. It clears to transparent instead of Background.
+	// Title bar, frame, icon, backdrop, minimum size, file drop, IME and
+	// native menu options do not apply, and the methods that move, show or
+	// activate a window do nothing.
 	// Like a window on screen, it keeps Main running until it is closed.
 	Headless bool
 	// OnFrame receives each frame of a Headless window on the UI thread,
@@ -147,7 +153,8 @@ type Window struct {
 	r             *render.Renderer
 	ts            *text.System
 	scene         render.Scene
-	scale         float32
+	scale         float32 // dpi/96 × opts.Zoom; RenderImage sets it directly
+	dpi           uint32  // of the window's monitor
 	width, height int
 
 	root      *El
@@ -364,8 +371,43 @@ func (w *Window) SetColors(dark bool, background, text Color) {
 	w.Update()
 }
 
-// Scale returns the device pixels per logical pixel.
+// Scale returns the device pixels per logical pixel: the monitor's DPI
+// scale times Zoom.
 func (w *Window) Scale() float32 { return w.scale }
+
+// Zoom returns the scale applied on top of the monitor's DPI scale.
+func (w *Window) Zoom() float32 { return w.opts.Zoom }
+
+// SetZoom changes Options.Zoom of the open window; 0 or a value that is not
+// finite means 1. The window keeps its size on screen and grows only to reach
+// its minimum size. It has no effect in a view drawn by RenderImage, whose
+// scale the caller gives. Call it on the UI thread.
+func (w *Window) SetZoom(zoom float32) {
+	if zoom <= 0 || !finite(zoom) {
+		zoom = 1
+	}
+	if w.capture != nil || zoom == w.opts.Zoom {
+		return
+	}
+	w.opts.Zoom = zoom
+	w.setDPI(w.dpi)
+	InvalidateMemos()
+	w.markDirty(frameprof.CauseResize)
+	if w.hl == nil {
+		// Resizing draws a frame from WM_SIZE, which must not run inside a
+		// View that calls SetZoom.
+		w.PostQuiet(w.growToMinSize)
+	}
+	w.redrawWhole()
+	w.invalidate()
+}
+
+// setDPI sets the DPI of the window's monitor and the scale it gives with
+// the zoom.
+func (w *Window) setDPI(dpi uint32) {
+	w.dpi = dpi
+	w.scale = float32(dpi) / 96 * w.opts.Zoom
+}
 
 // Update marks the view as stale so View runs again before the next frame.
 // Call it on the UI thread; from other goroutines use Post.
@@ -551,6 +593,9 @@ func newWindowState(opts Options) (*Window, error) {
 	}
 	if opts.FontSize <= 0 {
 		opts.FontSize = 14
+	}
+	if opts.Zoom <= 0 || !finite(opts.Zoom) {
+		opts.Zoom = 1
 	}
 	if opts.Font == "" {
 		opts.Font = defaultFont

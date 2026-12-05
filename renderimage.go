@@ -272,6 +272,7 @@ func (c *offscreenCapture) prepare(view func(*Cx) *El, pw, ph int, scale float32
 			Font:      "Segoe UI",
 			FontSize:  14,
 			TextColor: Hex(0x1a1a1a),
+			Zoom:      1,
 		},
 		r:         r,
 		ts:        ts,

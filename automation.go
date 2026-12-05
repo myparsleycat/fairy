@@ -310,7 +310,7 @@ type treeNode struct {
 	Children []*treeNode `json:"children,omitempty"`
 }
 
-var kindNames = [...]string{"box", "text", "image", "input", "icon", "spinner", "surface", "embed", "arc"}
+var kindNames = [...]string{"box", "text", "image", "input", "icon", "spinner", "surface", "embed", "arc", "canvas"}
 
 var roleNames = map[Role]string{
 	RoleNone: "none", RoleHidden: "hidden", RoleGroup: "group", RoleButton: "button", RoleLink: "link",

@@ -183,15 +183,14 @@ func NewWindow(opts Options) (*Window, error) {
 	if err := registerClass(); err != nil {
 		return nil, fmt.Errorf("fairy: register class: %w", err)
 	}
-	dpi := win.GetDpiForSystem()
-	w.scale = float32(dpi) / 96
+	w.setDPI(win.GetDpiForSystem())
 	if opts.Headless {
 		if err := w.initHeadless(); err != nil {
 			return nil, err
 		}
 		return w, nil
 	}
-	rc := w.outerRect(int32(opts.Width*w.scale), int32(opts.Height*w.scale), dpi)
+	rc := w.outerRect(int32(opts.Width*w.scale), int32(opts.Height*w.scale), w.dpi)
 	title, _ := syscall.UTF16PtrFromString(opts.Title)
 	hwnd, err := win.CreateWindowEx(
 		win.WS_EX_APPWINDOW|win.WS_EX_NOREDIRECTIONBITMAP,
@@ -213,20 +212,11 @@ func NewWindow(opts Options) (*Window, error) {
 	w.hwnd = hwnd
 	windows[hwnd] = w
 
-	if d := win.GetDpiForWindow(hwnd); float32(d)/96 != w.scale {
-		w.scale = float32(d) / 96
-		wr := win.GetWindowRect(hwnd)
-		rc := w.outerRect(int32(opts.Width*w.scale), int32(opts.Height*w.scale), d)
-		win.SetWindowPos(
-			hwnd,
-			0,
-			wr.Left,
-			wr.Top,
-			rc.Right-rc.Left,
-			rc.Bottom-rc.Top,
-			win.SWP_NOZORDER|win.SWP_NOACTIVATE,
-		)
+	if d := win.GetDpiForWindow(hwnd); d != w.dpi {
+		w.setDPI(d)
+		rc = w.outerRect(int32(opts.Width*w.scale), int32(opts.Height*w.scale), d)
 	}
+	w.fitWorkArea(rc.Right-rc.Left, rc.Bottom-rc.Top)
 
 	if opts.Dark {
 		v := int32(1)
@@ -443,7 +433,7 @@ func (w *Window) handle(msg uint32, wp, lp uintptr) uintptr {
 		w.onResize(int(win.LOWORD(lp)), int(win.HIWORD(lp)))
 		return 0
 	case win.WM_DPICHANGED:
-		w.scale = float32(win.HIWORD(wp)) / 96
+		w.setDPI(uint32(win.HIWORD(wp)))
 		InvalidateMemos()
 		rc := (*win.RECT)(unsafe.Pointer(lp))
 		win.SetWindowPos(
@@ -465,8 +455,7 @@ func (w *Window) handle(msg uint32, wp, lp uintptr) uintptr {
 	case win.WM_GETMINMAXINFO:
 		mmi := (*win.MINMAXINFO)(unsafe.Pointer(lp))
 		if w.opts.MinWidth > 0 || w.opts.MinHeight > 0 {
-			rc := w.outerRect(int32(w.opts.MinWidth*w.scale), int32(w.opts.MinHeight*w.scale), uint32(w.scale*96))
-			mmi.MinTrackSize = win.POINT{X: rc.Right - rc.Left, Y: rc.Bottom - rc.Top}
+			mmi.MinTrackSize = w.minTrackSize()
 		}
 		return 0
 	case win.WM_NCCALCSIZE:
@@ -480,13 +469,12 @@ func (w *Window) handle(msg uint32, wp, lp uintptr) uintptr {
 			r := win.DefWindowProc(w.hwnd, msg, wp, lp)
 			p.Rgrc[0].Top = top
 			if win.IsZoomed(w.hwnd) {
-				dpi := uint32(w.scale * 96)
 				p.Rgrc[0].Top += win.GetSystemMetricsForDpi(
 					win.SM_CYFRAME,
-					dpi,
+					w.dpi,
 				) + win.GetSystemMetricsForDpi(
 					win.SM_CXPADDEDBORDER,
-					dpi,
+					w.dpi,
 				)
 			}
 			return r
@@ -766,10 +754,9 @@ func (w *Window) ncHitTest(lp uintptr) uintptr {
 		// Only the top resize band lies inside the client area. The left,
 		// right and bottom bands are the invisible borders outside it that
 		// WM_NCCALCSIZE keeps.
-		dpi := uint32(w.scale * 96)
-		pad := win.GetSystemMetricsForDpi(win.SM_CXPADDEDBORDER, dpi)
-		bx := win.GetSystemMetricsForDpi(win.SM_CXFRAME, dpi) + pad
-		by := win.GetSystemMetricsForDpi(win.SM_CYFRAME, dpi) + pad
+		pad := win.GetSystemMetricsForDpi(win.SM_CXPADDEDBORDER, w.dpi)
+		bx := win.GetSystemMetricsForDpi(win.SM_CXFRAME, w.dpi) + pad
+		by := win.GetSystemMetricsForDpi(win.SM_CYFRAME, w.dpi) + pad
 		cw, ch := int32(w.width), int32(w.height)
 		nearLeft, nearRight := p.X < bx, p.X >= cw-bx
 		nearTop, nearBottom := p.Y < by, p.Y >= ch-by
@@ -927,7 +914,7 @@ func (w *Window) pointerPos() (x, y float32) {
 func (w *Window) setPanCursor() {
 	a := w.autoScroll
 	a.cursor = w.panCursor()
-	size := int(win.GetSystemMetricsForDpi(win.SM_CXCURSOR, uint32(w.scale*96+0.5)))
+	size := int(win.GetSystemMetricsForDpi(win.SM_CXCURSOR, w.dpi))
 	if size <= 0 {
 		size = 32
 	}
@@ -951,14 +938,59 @@ func (w *Window) redrawAsync() {
 // logical pixels, keeping its position.
 func (w *Window) resizeClient(width, height float32) {
 	r := win.GetWindowRect(w.hwnd)
-	cw, ch := int32(width*w.scale), int32(height*w.scale)
-	if w.opts.Frameless {
-		// The visible frameless window is its client area; the invisible
-		// resize borders are not part of the requested size.
-		rc := w.outerRect(cw, ch, uint32(w.scale*96))
-		cw, ch = rc.Right-rc.Left, rc.Bottom-rc.Top
+	rc := w.outerRect(int32(width*w.scale), int32(height*w.scale), w.dpi)
+	win.SetWindowPos(w.hwnd, 0, r.Left, r.Top, rc.Right-rc.Left, rc.Bottom-rc.Top, win.SWP_NOZORDER|win.SWP_NOACTIVATE)
+}
+
+// workArea returns the work area of the window's monitor in screen
+// coordinates.
+func (w *Window) workArea() (win.RECT, bool) {
+	mi, ok := win.GetMonitorInfo(win.MonitorFromWindow(w.hwnd, win.MONITOR_DEFAULTTONEAREST))
+	return mi.Work, ok
+}
+
+// minTrackSize returns the smallest window size for MinWidth and MinHeight,
+// at most the work area of the window's monitor.
+func (w *Window) minTrackSize() win.POINT {
+	rc := w.outerRect(int32(w.opts.MinWidth*w.scale), int32(w.opts.MinHeight*w.scale), w.dpi)
+	size := win.POINT{X: rc.Right - rc.Left, Y: rc.Bottom - rc.Top}
+	if work, ok := w.workArea(); ok {
+		size.X = min(size.X, work.Right-work.Left)
+		size.Y = min(size.Y, work.Bottom-work.Top)
 	}
-	win.SetWindowPos(w.hwnd, 0, r.Left, r.Top, cw, ch, win.SWP_NOZORDER|win.SWP_NOACTIVATE)
+	return size
+}
+
+// growToMinSize enlarges a restored window that is smaller than its minimum
+// size, moving it only as far as needed to keep it inside the work area.
+func (w *Window) growToMinSize() {
+	if w.opts.MinWidth <= 0 && w.opts.MinHeight <= 0 || win.IsZoomed(w.hwnd) || win.IsIconic(w.hwnd) {
+		return
+	}
+	r := win.GetWindowRect(w.hwnd)
+	m := w.minTrackSize()
+	width, height := r.Right-r.Left, r.Bottom-r.Top
+	if width >= m.X && height >= m.Y {
+		return
+	}
+	w.fitWorkArea(max(width, m.X), max(height, m.Y))
+}
+
+// fitWorkArea sizes the window to width x height, at most the work area of
+// its monitor, and moves it only as far as needed to keep it inside.
+func (w *Window) fitWorkArea(width, height int32) {
+	r := win.GetWindowRect(w.hwnd)
+	x, y := r.Left, r.Top
+	if work, ok := w.workArea(); ok {
+		width = min(width, work.Right-work.Left)
+		height = min(height, work.Bottom-work.Top)
+		x = max(min(x, work.Right-width), work.Left)
+		y = max(min(y, work.Bottom-height), work.Top)
+	}
+	if x == r.Left && y == r.Top && width == r.Right-r.Left && height == r.Bottom-r.Top {
+		return
+	}
+	win.SetWindowPos(w.hwnd, 0, x, y, width, height, win.SWP_NOZORDER|win.SWP_NOACTIVATE)
 }
 
 func (w *Window) newRenderer() (r *render.Renderer, err error) {

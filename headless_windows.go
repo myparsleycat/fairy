@@ -407,12 +407,10 @@ func (w *Window) setHeadlessFocus(focused bool) {
 
 func (w *Window) resizeHeadless(width, height int, dpi uint32) {
 	width, height = max(width, 0), max(height, 0)
-	if dpi != 0 {
-		if s := float32(dpi) / 96; s != w.scale {
-			w.scale = s
-			InvalidateMemos()
-			w.markDirty(frameprof.CauseResize)
-		}
+	if dpi != 0 && dpi != w.dpi {
+		w.setDPI(dpi)
+		InvalidateMemos()
+		w.markDirty(frameprof.CauseResize)
 	}
 	if width != w.width || height != w.height {
 		w.width, w.height = width, height

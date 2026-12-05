@@ -286,6 +286,31 @@ func TestHeadlessClickAfterResize(t *testing.T) {
 	})
 }
 
+// A zoomed headless window keeps its zoom when the program showing it
+// resizes it.
+func TestHeadlessZoomAfterResize(t *testing.T) {
+	clicks := 0
+	runHeadless(t, Options{
+		Width:  200,
+		Height: 100,
+		Zoom:   2,
+		View: func(*Cx) *El {
+			return Box(Box().Size(40, 20).Right(10).Bottom(10).OnClick(func() { clicks++ })).WFull().HFull()
+		},
+	}, func(w *Window) {
+		w.SetHeadlessSize(200, 100, 96)
+		// At zoom 2 the element covers physical (100, 40)-(180, 80); at zoom 1
+		// it covers (150, 70)-(190, 90).
+		w.InjectButton(0, true, 110, 50)
+		w.InjectButton(0, false, 110, 50)
+		Do(func() {
+			if clicks != 1 {
+				t.Errorf("clicks = %d, want 1 on the element at its zoomed position", clicks)
+			}
+		})
+	})
+}
+
 func TestHeadlessInjectedKeys(t *testing.T) {
 	value := ""
 	var focus []bool

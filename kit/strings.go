@@ -54,6 +54,10 @@ type Strings struct {
 	Working        string
 	NeedsAttention string
 	Unread         string
+	// LoaderDone and LoaderFailed label a LatticeLoader after its work ended,
+	// followed by the time it took.
+	LoaderDone   string
+	LoaderFailed string
 
 	// Diff view texts. The Line formats take a line number and the line's
 	// text; the counts take a number of lines.
@@ -138,6 +142,8 @@ var EnglishStrings = Strings{
 	Working:         "Working",
 	NeedsAttention:  "Needs attention",
 	Unread:          "Unread",
+	LoaderDone:      "Done in",
+	LoaderFailed:    "Failed after",
 
 	Diff:              "Diff",
 	DiffAddedLine:     "added line %d: %s",
@@ -216,6 +222,8 @@ var KoreanStrings = Strings{
 	Working:         "작업 중",
 	NeedsAttention:  "확인 필요",
 	Unread:          "읽지 않음",
+	LoaderDone:      "완료",
+	LoaderFailed:    "실패",
 
 	Diff:              "변경 내용",
 	DiffAddedLine:     "추가된 줄 %d: %s",
@@ -294,6 +302,8 @@ var JapaneseStrings = Strings{
 	Working:         "作業中",
 	NeedsAttention:  "要確認",
 	Unread:          "未読",
+	LoaderDone:      "完了",
+	LoaderFailed:    "失敗",
 
 	Diff:              "差分",
 	DiffAddedLine:     "追加された行 %d: %s",
@@ -372,6 +382,8 @@ var ChineseStrings = Strings{
 	Working:         "处理中",
 	NeedsAttention:  "需要注意",
 	Unread:          "未读",
+	LoaderDone:      "完成",
+	LoaderFailed:    "失败",
 
 	Diff:              "差异",
 	DiffAddedLine:     "新增行 %d：%s",
