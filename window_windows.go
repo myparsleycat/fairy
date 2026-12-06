@@ -22,11 +22,12 @@ import (
 
 // windowPlat is the Win32 part of a Window.
 type windowPlat struct {
-	hwnd       win.HWND
-	tracking   bool   // TrackMouseEvent is armed for WM_MOUSELEAVE
-	charHigh   uint16 // high surrogate of a WM_CHAR pair awaiting its low half
-	ncTracking bool   // TrackMouseEvent is armed for the non-client maximize button
-	ncHover    bool   // the pointer is over a MaximizeButton, which Windows treats as non-client
+	hwnd          win.HWND
+	tracking      bool   // TrackMouseEvent is armed for WM_MOUSELEAVE
+	charHigh      uint16 // high surrogate of a WM_CHAR pair awaiting its low half
+	ncTracking    bool   // TrackMouseEvent is armed for the non-client maximize button
+	ncHover       bool   // the pointer is over a MaximizeButton, which Windows treats as non-client
+	settingBounds bool
 }
 
 const msgWake = win.WM_APP + 1
@@ -336,7 +337,7 @@ func (w *Window) Bounds() Bounds {
 }
 
 // SetBounds moves and sizes the window's normal rectangle in workspace coordinates.
-// A maximized window keeps its state and restores to b.
+// A maximized window keeps its state and restores to b. Call it on the UI thread.
 func (w *Window) SetBounds(b Bounds) {
 	p := win.GetWindowPlacement(w.hwnd)
 	p.NormalPosition = win.RECT{Left: int32(b.X), Top: int32(b.Y), Right: int32(b.X + b.W), Bottom: int32(b.Y + b.H)}
@@ -344,6 +345,9 @@ func (w *Window) SetBounds(b Bounds) {
 	if !win.IsWindowVisible(w.hwnd) {
 		p.ShowCmd = win.SW_HIDE
 	}
+	wasSettingBounds := w.settingBounds
+	w.settingBounds = true
+	defer func() { w.settingBounds = wasSettingBounds }()
 	win.SetWindowPlacement(w.hwnd, &p)
 }
 
@@ -435,16 +439,19 @@ func (w *Window) handle(msg uint32, wp, lp uintptr) uintptr {
 	case win.WM_DPICHANGED:
 		w.setDPI(uint32(win.HIWORD(wp)))
 		InvalidateMemos()
-		rc := (*win.RECT)(unsafe.Pointer(lp))
-		win.SetWindowPos(
-			w.hwnd,
-			0,
-			rc.Left,
-			rc.Top,
-			rc.Right-rc.Left,
-			rc.Bottom-rc.Top,
-			win.SWP_NOZORDER|win.SWP_NOACTIVATE,
-		)
+		// SetBounds supplies device pixels for the destination monitor already.
+		if !w.settingBounds {
+			rc := (*win.RECT)(unsafe.Pointer(lp))
+			win.SetWindowPos(
+				w.hwnd,
+				0,
+				rc.Left,
+				rc.Top,
+				rc.Right-rc.Left,
+				rc.Bottom-rc.Top,
+				win.SWP_NOZORDER|win.SWP_NOACTIVATE,
+			)
+		}
 		w.markDirty(frameprof.CauseResize)
 		w.redrawWhole()
 		w.invalidate()
