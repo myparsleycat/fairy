@@ -174,8 +174,11 @@ func loadReducedMotion() {
 }
 
 // NewWindow creates a window. Call it on the UI thread: inside Main's start
-// function, a handler, or Do.
+// function, a handler, or Do. It returns an error once Main starts tearing down.
 func NewWindow(opts Options) (*Window, error) {
+	if app.closing {
+		return nil, errUIUnavailable
+	}
 	w, err := newWindowState(opts)
 	if err != nil {
 		return nil, err
@@ -353,6 +356,10 @@ func (w *Window) SetBounds(b Bounds) {
 
 // Close asks the window to close, running Options.OnClose.
 func (w *Window) Close() { win.PostMessage(w.hwnd, win.WM_CLOSE, 0, 0) }
+
+// SetOnDestroy sets the callback run after the window releases its resources, including when Main exits.
+// Call it on the UI thread before the window closes. The callback also runs on the UI thread.
+func (w *Window) SetOnDestroy(fn func()) { w.onDestroy = fn }
 
 // SetTitle changes the window title.
 func (w *Window) SetTitle(s string) { win.SetWindowText(w.hwnd, s) }
@@ -751,6 +758,10 @@ func (w *Window) destroy() {
 	w.closeNatives()
 	w.release()
 	delete(windows, w.hwnd)
+	if destroy := w.onDestroy; destroy != nil {
+		w.onDestroy = nil
+		destroy()
+	}
 }
 
 func (w *Window) ncHitTest(lp uintptr) uintptr {

@@ -143,6 +143,7 @@ const (
 
 // Window is a top-level native window.
 type Window struct {
+	onDestroy  func()
 	windowPlat // the native window
 
 	opts          Options

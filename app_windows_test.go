@@ -54,9 +54,15 @@ func TestMainQuitDestroysOpenWindow(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	var hwnd win.HWND
+	var closes, destroys int
+	var replacement *Window
+	var openErr error
 	defer func() {
 		if windows[hwnd] != nil {
 			win.DestroyWindow(hwnd)
+		}
+		if replacement != nil && windows[replacement.hwnd] != nil {
+			win.DestroyWindow(replacement.hwnd)
 		}
 		var msg win.MSG
 		win.PeekMessage(&msg, 0, win.WM_QUIT, win.WM_QUIT, win.PM_REMOVE)
@@ -71,7 +77,14 @@ func TestMainQuitDestroysOpenWindow(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		windows[hwnd] = &Window{hwnd: hwnd}
+		window := &Window{hwnd: hwnd, opts: Options{OnClose: func() bool { closes++; return true }}}
+		window.SetOnDestroy(func() {
+			destroys++
+			replacement, openErr = NewWindow(Options{Headless: true, Width: 24, Height: 24, View: func(*Cx) *El {
+				return Box()
+			}})
+		})
+		windows[hwnd] = window
 		Quit()
 		return nil
 	})
@@ -81,9 +94,51 @@ func TestMainQuitDestroysOpenWindow(t *testing.T) {
 	if windows[hwnd] != nil {
 		t.Fatal("Main returned without destroying the open window")
 	}
+	if closes != 0 || destroys != 1 {
+		t.Fatalf("quit called OnClose %d times and OnDestroy %d times", closes, destroys)
+	}
+	if replacement != nil || !errors.Is(openErr, errUIUnavailable) {
+		t.Fatalf("opening a window from OnDestroy during quit returned window=%t, error=%v", replacement != nil, openErr)
+	}
 	var msg win.MSG
 	if win.PeekMessage(&msg, 0, win.WM_QUIT, win.WM_QUIT, win.PM_REMOVE) {
 		t.Fatal("Main left a quit message on the UI thread")
+	}
+}
+
+func TestDestroyCallbackRunsOnlyWhenCloseSucceeds(t *testing.T) {
+	var closes, destroys int
+	err := Main(func() error {
+		if err := registerClass(); err != nil {
+			return err
+		}
+		hwnd, err := win.CreateWindowEx(0, className, nil, 0, 0, 0, 0, 0, win.HWND(win.HWND_MESSAGE), 0, win.GetModuleHandle(), 0)
+		if err != nil {
+			return err
+		}
+		window := &Window{hwnd: hwnd, opts: Options{OnClose: func() bool {
+			closes++
+			return closes > 1
+		}}}
+		window.SetOnDestroy(func() {
+			destroys++
+			if !window.closed.Load() {
+				t.Error("OnDestroy ran before the window was released")
+			}
+		})
+		windows[hwnd] = window
+		win.SendMessage(hwnd, win.WM_CLOSE, 0, 0)
+		if destroys != 0 {
+			t.Errorf("vetoed close ran OnDestroy %d times", destroys)
+		}
+		win.PostMessage(hwnd, win.WM_CLOSE, 0, 0)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closes != 2 || destroys != 1 {
+		t.Fatalf("close called OnClose %d times and OnDestroy %d times", closes, destroys)
 	}
 }
 
