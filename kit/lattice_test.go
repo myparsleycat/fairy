@@ -42,8 +42,11 @@ func TestLatticeGridSize(t *testing.T) {
 		{name: "infer 3 from 9 cells", pat: LatticeOrbit(), want: 3},
 		{name: "infer 4 from 16 cells", pat: LatticeOrbit4(), want: 4},
 		{name: "infer 5 from 25 cells", pat: LatticeOrbit5(), want: 5},
-		{name: "explicit grid overrides pattern", grid: 5, pat: LatticeOrbit(), want: 5},
-		{name: "invalid grid falls back to inference", grid: 7, pat: LatticeSweep5(), want: 5},
+		{name: "infer 7 from 49 cells", pat: LatticeOrbitN(7), want: 7},
+		{name: "infer 10 from 100 cells", pat: LatticeOrbitN(10), want: 10},
+		{name: "explicit grid overrides pattern", grid: 10, pat: LatticeOrbit(), want: 10},
+		{name: "out of range grid falls back to inference", grid: 12, pat: LatticeSweepN(8), want: 8},
+		{name: "oversized pattern clamps to 10", pat: LatticePattern{Cells: make([]int, 144)}, want: 10},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -55,12 +58,70 @@ func TestLatticeGridSize(t *testing.T) {
 	}
 }
 
+func TestLatticeMetricsSize(t *testing.T) {
+	t.Parallel()
+
+	for n := minLatticeGrid; n <= maxLatticeGrid; n++ {
+		for _, size := range []float32{float32(n), 16, 22, 48} {
+			if size < float32(n) {
+				continue
+			}
+			for _, reqGap := range []float32{0, 2} {
+				cell, gap := latticeMetrics(n, size, 0, reqGap)
+				if cell < 1 || gap < 0 {
+					t.Errorf("grid %d size %v reqGap %v: invalid metrics cell=%v gap=%v", n, size, reqGap, cell, gap)
+				}
+				got := float32(n)*cell + float32(n-1)*gap
+				if diff := got - size; diff < -0.01 || diff > 0.01 {
+					t.Errorf("grid %d size %v reqGap %v: outer=%v (cell=%v gap=%v), want %v", n, size, reqGap, got, cell, gap, size)
+				}
+			}
+		}
+	}
+
+	// Below the 1px-per-cell minimum (size < n), metrics clamp to cell=1, gap=0
+	// even when an explicit Gap is provided.
+	for _, reqGap := range []float32{0, 2} {
+		if cell, gap := latticeMetrics(10, 6, 0, reqGap); cell != 1 || gap != 0 {
+			t.Errorf("grid 10 size 6 reqGap %v: got cell=%v gap=%v, want 1, 0", reqGap, cell, gap)
+		}
+	}
+
+	// Explicit CellSize takes precedence over Size.
+	cell, gap := latticeMetrics(10, 48, 5, 0)
+	if cell != 5 || gap != 2 {
+		t.Errorf("explicit CellSize=5: got cell=%v gap=%v, want 5, 2", cell, gap)
+	}
+}
+
+func TestLatticeRainNUniqueColumnStarts(t *testing.T) {
+	t.Parallel()
+
+	for n := minLatticeGrid; n <= maxLatticeGrid; n++ {
+		pat := LatticeRainN(n)
+		seen := make(map[int]bool, n)
+		for c := range n {
+			start := pat.Cells[c]
+			if start < 0 || start >= n {
+				t.Errorf("LatticeRainN(%d) col %d start = %d, want in [0, %d)", n, c, start, n)
+			}
+			if seen[start] {
+				t.Errorf("LatticeRainN(%d) col %d duplicates start step %d (row0=%v)", n, c, start, pat.Cells[:n])
+			}
+			seen[start] = true
+		}
+		if pat.Loop < float32(n) {
+			t.Errorf("LatticeRainN(%d) Loop = %v, want >= %d so columns do not alias", n, pat.Loop, n)
+		}
+	}
+}
+
 func TestLatticeStatusVisualContracts(t *testing.T) {
 	t.Parallel()
 
 	for _, status := range allLatticeStates() {
 		spec := latticeSpec(status)
-		for _, n := range []int{3, 4, 5} {
+		for n := minLatticeGrid; n <= maxLatticeGrid; n++ {
 			count := n * n
 			if spec.visual == latticeModePattern {
 				pat := latticeStatusPattern(status, n)
@@ -80,12 +141,30 @@ func TestLatticeStatusVisualContracts(t *testing.T) {
 			}
 
 			mask := latticeStatusMask(status, n)
-			if mask == 0 {
+			if mask.isZero() {
 				t.Errorf("status %d grid %d: empty mark mask", status, n)
 			}
-			overflow := mask >> uint(count)
-			if overflow != 0 {
-				t.Errorf("status %d grid %d: mark mask has bits outside %d cells (0x%x)", status, n, count, mask)
+			for i := count; i < maxLatticeCells; i++ {
+				if mask.has(i) {
+					t.Errorf("status %d grid %d: mark mask has bit %d outside %d cells", status, n, i, count)
+					break
+				}
+			}
+		}
+	}
+
+	for n := minLatticeGrid; n <= maxLatticeGrid; n++ {
+		count := n * n
+		for name, pat := range map[string]LatticePattern{
+			"orbit":  LatticeOrbitN(n),
+			"snake":  LatticeSnakeN(n),
+			"sweep":  LatticeSweepN(n),
+			"ripple": LatticeRippleN(n),
+			"radar":  LatticeRadarN(n),
+			"rain":   LatticeRainN(n),
+		} {
+			if len(pat.Cells) != count {
+				t.Errorf("%s(%d): len=%d, want %d", name, n, len(pat.Cells), count)
 			}
 		}
 	}
@@ -180,11 +259,17 @@ func TestLatticeProgressCellOrder(t *testing.T) {
 	if got := latticeProgressCell(LatticeUploading, 5, 24); got != 4 {
 		t.Errorf("uploading rank 24 on 5x5 = %d, want 4 (top-right)", got)
 	}
+	if got := latticeProgressCell(LatticeUploading, 10, 0); got != 90 {
+		t.Errorf("uploading rank 0 on 10x10 = %d, want 90 (bottom-left)", got)
+	}
+	if got := latticeProgressCell(LatticeUploading, 10, 99); got != 9 {
+		t.Errorf("uploading rank 99 on 10x10 = %d, want 9 (top-right)", got)
+	}
 	if got := latticeProgressCell(LatticeDownloading, 5, 0); got != 0 {
 		t.Errorf("downloading rank 0 on 5x5 = %d, want 0 (top-left)", got)
 	}
-	if got := latticeProgressCell(LatticeDownloading, 5, 24); got != 24 {
-		t.Errorf("downloading rank 24 on 5x5 = %d, want 24 (bottom-right)", got)
+	if got := latticeProgressCell(LatticeDownloading, 10, 99); got != 99 {
+		t.Errorf("downloading rank 99 on 10x10 = %d, want 99 (bottom-right)", got)
 	}
 }
 
@@ -229,10 +314,13 @@ func TestLatticeStatusRender(t *testing.T) {
 		{ID: "render-5-upload", Status: LatticeUploading, Grid: 5, Progress: 0.6},
 		{ID: "render-5-warn", Status: LatticeWarning, Grid: 5, HideLabel: true, HideTimer: true},
 		{ID: "render-5-radar", Status: LatticeScanning, Pattern: LatticeRadar5(), Elapsed: 1200 * time.Millisecond},
+		{ID: "render-8-attention", Status: LatticeAttention, Grid: 8, Size: 38, Glow: true},
+		{ID: "render-10-upload", Status: LatticeUploading, Grid: 10, Progress: 0.73, Glow: true},
+		{ID: "render-10-done", Status: LatticeDone, Grid: 10, Size: 48, HideLabel: true, HideTimer: true},
 	}
 	for _, p := range cases {
 		t.Run(p.ID, func(t *testing.T) {
-			img, err := fairy.RenderImage(LatticeStatus(p), 220, 48, 1)
+			img, err := fairy.RenderImage(LatticeStatus(p), 260, 72, 1)
 			if err != nil {
 				t.Fatal(err)
 			}

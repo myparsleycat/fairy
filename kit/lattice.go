@@ -37,8 +37,8 @@ const (
 // LatticePattern is the order in which a LatticeStatus lights its cells while
 // animating. The Lattice* functions return a fresh copy on each call.
 type LatticePattern struct {
-	// Cells holds the step at which each cell lights, row by row. Up to 9
-	// cells make a 3×3 grid, up to 16 a 4×4 grid and up to 25 a 5×5 grid;
+	// Cells holds the step at which each cell lights, row by row. Grid side is
+	// inferred from len(Cells) in 3..10 (up to 9 → 3×3, ..., up to 100 → 10×10);
 	// missing cells and negative steps are holes, which stay dim.
 	Cells []int
 	// Loop is the length of a cycle in steps; 0 means the last step plus 4.2.
@@ -195,6 +195,187 @@ func LatticeRain5() LatticePattern {
 	}
 }
 
+// LatticeOrbitN circles the outer edge of an n×n grid (clamped to 3..10)
+// clockwise; the interior stays dark.
+func LatticeOrbitN(n int) LatticePattern {
+	n = clampLatticeGrid(n)
+	switch n {
+	case 3:
+		return LatticeOrbit()
+	case 4:
+		return LatticeOrbit4()
+	case 5:
+		return LatticeOrbit5()
+	}
+	cells := make([]int, n*n)
+	for i := range cells {
+		cells[i] = -1
+	}
+	step := 0
+	for c := range n {
+		cells[c] = step
+		step++
+	}
+	for r := 1; r < n; r++ {
+		cells[r*n+n-1] = step
+		step++
+	}
+	for c := n - 2; c >= 0; c-- {
+		cells[(n-1)*n+c] = step
+		step++
+	}
+	for r := n - 2; r >= 1; r-- {
+		cells[r*n] = step
+		step++
+	}
+	return LatticePattern{
+		Cells: cells,
+		Loop:  float32(step) / 2,
+		Scale: max(0.45, 14/float32(step)),
+		Lit:   0.45,
+	}
+}
+
+// LatticeSnakeN runs through the rows of an n×n grid (clamped to 3..10),
+// alternating direction.
+func LatticeSnakeN(n int) LatticePattern {
+	n = clampLatticeGrid(n)
+	switch n {
+	case 3:
+		return LatticeSnake()
+	case 4:
+		return LatticeSnake4()
+	case 5:
+		return LatticeSnake5()
+	}
+	cells := make([]int, n*n)
+	for r := range n {
+		for c := range n {
+			col := c
+			if r%2 == 1 {
+				col = n - 1 - c
+			}
+			cells[r*n+col] = r*n + c
+		}
+	}
+	return LatticePattern{
+		Cells: cells,
+		Loop:  float32(n * n),
+		Scale: max(0.35, 18/float32(n*n)),
+		Lit:   0.25,
+	}
+}
+
+// LatticeSweepN crosses an n×n grid (clamped to 3..10) diagonally from the
+// top-left corner.
+func LatticeSweepN(n int) LatticePattern {
+	n = clampLatticeGrid(n)
+	switch n {
+	case 4:
+		return LatticeSweep()
+	case 5:
+		return LatticeSweep5()
+	}
+	cells := make([]int, n*n)
+	for r := range n {
+		for c := range n {
+			cells[r*n+c] = r + c
+		}
+	}
+	return LatticePattern{
+		Cells: cells,
+		Loop:  float32(2*n - 2),
+		Scale: max(0.55, 4.5/float32(n)),
+		Lit:   0.45,
+	}
+}
+
+// LatticeRippleN spreads radially from the center of an n×n grid (clamped to
+// 3..10) to its corners.
+func LatticeRippleN(n int) LatticePattern {
+	n = clampLatticeGrid(n)
+	switch n {
+	case 3:
+		return LatticeRipple()
+	case 4:
+		return LatticePulse()
+	case 5:
+		return LatticeRipple5()
+	}
+	cells := make([]int, n*n)
+	center := float64(n-1) / 2
+	maxDist := 0
+	for r := range n {
+		for c := range n {
+			d := int(math.Round(math.Hypot(float64(c)-center, float64(r)-center)))
+			cells[r*n+c] = d
+			if d > maxDist {
+				maxDist = d
+			}
+		}
+	}
+	return LatticePattern{
+		Cells: cells,
+		Loop:  float32(maxDist) + 2.5,
+		Scale: max(0.75, 5.5/float32(n)),
+		Lit:   0.45,
+	}
+}
+
+// LatticeRadarN sweeps an n×n grid (clamped to 3..10) clockwise around its
+// center.
+func LatticeRadarN(n int) LatticePattern {
+	n = clampLatticeGrid(n)
+	switch n {
+	case 3:
+		return latticeRadarPattern(3, 8)
+	case 4:
+		return LatticeSpin()
+	case 5:
+		return LatticeRadar5()
+	}
+	return latticeRadarPattern(n, 16)
+}
+
+// LatticeRainN runs down the columns of an n×n grid (clamped to 3..10),
+// starting each column at a distinct step in 0..n-1.
+func LatticeRainN(n int) LatticePattern {
+	n = clampLatticeGrid(n)
+	switch n {
+	case 4:
+		return LatticeRain()
+	case 5:
+		return LatticeRain5()
+	}
+	cells := make([]int, n*n)
+	for c := range n {
+		offset := latticeRainOffset(n, c)
+		for r := range n {
+			cells[r*n+c] = offset + r
+		}
+	}
+	return LatticePattern{
+		Cells: cells,
+		Loop:  float32(n) + 1.5,
+		Scale: max(0.55, 4.8/float32(n)),
+		Lit:   0.35,
+	}
+}
+
+func latticeRainOffset(n, c int) int {
+	switch n {
+	case 3:
+		return (c * 2) % 3
+	case 6:
+		return [6]int{0, 3, 1, 5, 2, 4}[c]
+	case 9:
+		return (c * 4) % 9
+	default:
+		// 7, 8 and 10 are coprime with 3, giving a full-period permutation of 0..n-1.
+		return (c * 3) % n
+	}
+}
+
 // LatticeStatusProps configures a LatticeStatus. Zero fields take the defaults
 // noted beside them.
 type LatticeStatusProps struct {
@@ -208,9 +389,8 @@ type LatticeStatusProps struct {
 	// HideLabel hides the visible text while keeping the status announced to
 	// screen readers.
 	HideLabel bool
-	// Grid selects the grid side: 3, 4 or 5. Zero infers the side from Pattern
-	// (up to 9 → 3, up to 16 → 4, up to 25 → 5), defaulting to 3 when Pattern
-	// is empty.
+	// Grid selects the grid side in 3..10. Zero infers the side from Pattern
+	// (up to 9 → 3, ..., up to 100 → 10), defaulting to 3 when Pattern is empty.
 	Grid int
 	// Pattern overrides the animated pattern used by active statuses.
 	Pattern LatticePattern
@@ -221,8 +401,13 @@ type LatticeStatusProps struct {
 	Square bool
 	// Color overrides the status's default theme color.
 	Color fairy.Color
-	// CellSize and Gap default by grid side so 3×3, 4×4 and 5×5 keep a uniform
-	// outer footprint (6/2, 4/2 and 3/2).
+	// Size sets the target outer side of the grid in pixels when CellSize is
+	// zero, distributing CellSize and Gap automatically (clamped to at least
+	// 1px per cell with 0px gap when Size is smaller than Grid).
+	Size float32
+	// CellSize and Gap override the grid's cell dimensions. When both Size and
+	// CellSize are zero, 3×3..5×5 keep a uniform ~22px inline footprint (6/2,
+	// 4/2, 3/2) and 6×6..10×10 stay at readable 3px cells with 2px gaps.
 	CellSize    float32
 	Gap         float32
 	FontSize    float32       // Theme.FontSize
@@ -301,13 +486,37 @@ func latticeSpec(s LatticeState) latticeStatusSpec {
 	return latticeSpecs[LatticeIdle]
 }
 
-func latticeMask(rows ...string) uint32 {
-	var mask uint32
+const (
+	minLatticeGrid  = 3
+	maxLatticeGrid  = 10
+	maxLatticeCells = maxLatticeGrid * maxLatticeGrid
+	latticeMorphDur = 200 * time.Millisecond
+)
+
+type latticeBits [2]uint64
+
+func (b *latticeBits) set(i int) {
+	if i >= 0 && i < maxLatticeCells {
+		b[i/64] |= 1 << uint(i%64)
+	}
+}
+
+func (b latticeBits) has(i int) bool {
+	if i < 0 || i >= maxLatticeCells {
+		return false
+	}
+	return b[i/64]&(1<<uint(i%64)) != 0
+}
+
+func (b latticeBits) isZero() bool { return b[0] == 0 && b[1] == 0 }
+
+func latticeMask(rows ...string) latticeBits {
+	var mask latticeBits
 	idx := 0
 	for _, row := range rows {
 		for i := range len(row) {
 			if row[i] == '#' {
-				mask |= 1 << uint(idx)
+				mask.set(idx)
 			}
 			idx++
 		}
@@ -315,8 +524,9 @@ func latticeMask(rows ...string) uint32 {
 	return mask
 }
 
-// latticeMarkMasks maps a status to its lit-cell bitmasks for [3×3, 4×4, 5×5].
-var latticeMarkMasks = map[LatticeState][3]uint32{
+// latticeMarkMasks maps a status to its hand-tuned lit-cell bitmasks for
+// [3×3, 4×4, 5×5]. Grids 6×6..10×10 use procedural rasterization.
+var latticeMarkMasks = map[LatticeState][3]latticeBits{
 	LatticeIdle: {
 		latticeMask(
 			"...",
@@ -499,12 +709,90 @@ var latticeMarkMasks = map[LatticeState][3]uint32{
 	},
 }
 
-func latticeStatusMask(s LatticeState, n int) uint32 {
-	masks, ok := latticeMarkMasks[s]
-	if !ok {
-		return 0
+func latticeStatusMask(s LatticeState, n int) latticeBits {
+	if n <= 5 {
+		masks, ok := latticeMarkMasks[s]
+		if !ok {
+			return latticeBits{}
+		}
+		return masks[n-3]
 	}
-	return masks[n-3]
+	return latticeProceduralMask(s, n)
+}
+
+func latticeProceduralMask(s LatticeState, n int) latticeBits {
+	var mask latticeBits
+	nf := float64(n)
+	center := (nf - 1) / 2
+	stroke := 0.62 / nf
+	ringStroke := 0.50 / nf
+
+	for r := range n {
+		for c := range n {
+			u := (float64(c) + 0.5) / nf
+			v := (float64(r) + 0.5) / nf
+			dist := math.Hypot(u-0.5, v-0.5)
+			lit := false
+
+			switch s {
+			case LatticeIdle:
+				lit = math.Abs(float64(c)-center) <= 0.6 && math.Abs(float64(r)-center) <= 0.6
+			case LatticePaused:
+				lit = r >= 1 && r <= n-2 && ((u >= 0.18 && u <= 0.39) || (u >= 0.61 && u <= 0.82))
+			case LatticeAttention:
+				if r <= n-4 {
+					qDist := math.Hypot(u-0.5, v-0.29)
+					topArc := math.Abs(qDist-0.21) <= ringStroke && (v <= 0.34 || u >= 0.50)
+					stem := segDist(u, v, 0.50, 0.49, 0.50, 0.58) <= stroke*0.85
+					lit = topArc || stem
+				} else if r == n-2 {
+					lit = isCenterCol(c, n)
+				}
+			case LatticeDone:
+				d1 := segDist(u, v, 0.14, 0.55, 0.38, 0.79)
+				d2 := segDist(u, v, 0.38, 0.79, 0.86, 0.25)
+				lit = min(d1, d2) <= stroke
+			case LatticeWarning:
+				lit = isCenterCol(c, n) && ((r >= 1 && r <= n-4) || r == n-2)
+			case LatticeFailed:
+				margin := 0
+				if n >= 8 {
+					margin = 1
+				}
+				lit = r >= margin && r <= n-1-margin && (r == c || r+c == n-1)
+			case LatticeCanceled:
+				ring := math.Abs(dist-0.38) <= ringStroke
+				slash := dist <= 0.38 && math.Abs(u+v-1)/math.Sqrt2 <= 0.50/nf
+				lit = ring || slash
+			case LatticeOnline:
+				lit = dist <= 0.28
+			case LatticeOffline:
+				lit = math.Abs(dist-0.38) <= ringStroke
+			}
+
+			if lit {
+				mask.set(r*n + c)
+			}
+		}
+	}
+	return mask
+}
+
+func isCenterCol(c, n int) bool {
+	if n%2 == 1 {
+		return c == n/2
+	}
+	return c == n/2-1 || c == n/2
+}
+
+func segDist(px, py, ax, ay, bx, by float64) float64 {
+	dx, dy := bx-ax, by-ay
+	l2 := dx*dx + dy*dy
+	if l2 == 0 {
+		return math.Hypot(px-ax, py-ay)
+	}
+	t := min(max(((px-ax)*dx+(py-ay)*dy)/l2, 0), 1)
+	return math.Hypot(px-(ax+t*dx), py-(ay+t*dy))
 }
 
 func latticeStatusPattern(s LatticeState, n int) LatticePattern {
@@ -518,34 +806,13 @@ func latticeStatusPattern(s LatticeState, n int) LatticePattern {
 	case LatticeSyncing:
 		return latticeSyncPattern(n)
 	case LatticeConnecting:
-		switch n {
-		case 4:
-			return LatticePulse()
-		case 5:
-			return LatticeRipple5()
-		default:
-			return LatticeRipple()
-		}
+		return LatticeRippleN(n)
 	case LatticeScanning:
-		switch n {
-		case 3:
-			return latticeRadarPattern(3, 8)
-		case 4:
-			return LatticeSpin()
-		default:
-			return LatticeRadar5()
-		}
+		return LatticeRadarN(n)
 	case LatticeStreaming:
 		return latticeStreamPattern(n)
 	default:
-		switch n {
-		case 4:
-			return LatticeOrbit4()
-		case 5:
-			return LatticeOrbit5()
-		default:
-			return LatticeOrbit()
-		}
+		return LatticeOrbitN(n)
 	}
 }
 
@@ -555,15 +822,15 @@ func latticeQueuedPattern(n int) LatticePattern {
 		cells[i] = -1
 	}
 	rStart, rEnd := n/2, n/2
-	if n == 4 {
-		rStart, rEnd = 1, 2
+	if n%2 == 0 {
+		rStart, rEnd = n/2-1, n/2
 	}
 	for r := rStart; r <= rEnd; r++ {
 		for c := range n {
 			cells[r*n+c] = c
 		}
 	}
-	return LatticePattern{Cells: cells, Loop: float32(n) + 2, Scale: 2, Lit: 0.42}
+	return LatticePattern{Cells: cells, Loop: float32(n) + 2, Scale: max(0.8, 6/float32(n)), Lit: 0.42}
 }
 
 func latticeChevronVerticalPattern(n int, up bool) LatticePattern {
@@ -579,7 +846,12 @@ func latticeChevronVerticalPattern(n int, up bool) LatticePattern {
 			cells[r*n+c] = dy + dx
 		}
 	}
-	return LatticePattern{Cells: cells, Loop: float32(n) + 2.6, Scale: 1.1, Lit: 0.48}
+	return LatticePattern{
+		Cells: cells,
+		Loop:  float32(n) + 2.4,
+		Scale: min(1.1, max(0.5, 4.5/float32(n))),
+		Lit:   0.48,
+	}
 }
 
 func latticeSyncPattern(n int) LatticePattern {
@@ -587,24 +859,21 @@ func latticeSyncPattern(n int) LatticePattern {
 	for i := range cells {
 		cells[i] = -1
 	}
+	half := (n - 1) / 2
 	for r := range n {
 		up := (n - 1) - r
 		down := r
-		switch n {
-		case 3:
-			cells[r*n+0] = up
-			cells[r*n+2] = down
-		case 4:
-			cells[r*n+0] = up
-			cells[r*n+3] = down
-		case 5:
-			cells[r*n+0] = up + 1
-			cells[r*n+1] = up
-			cells[r*n+3] = down
-			cells[r*n+4] = down + 1
+		for c := range half {
+			cells[r*n+c] = up + (half - 1 - c)
+			cells[r*n+(n-half+c)] = down + c
 		}
 	}
-	return LatticePattern{Cells: cells, Loop: float32(n) + 2, Scale: 1.25, Lit: 0.48}
+	return LatticePattern{
+		Cells: cells,
+		Loop:  float32(n) + 2,
+		Scale: min(1.25, max(0.55, 5.5/float32(n))),
+		Lit:   0.48,
+	}
 }
 
 func latticeRadarPattern(n, sectors int) LatticePattern {
@@ -627,7 +896,9 @@ func latticeRadarPattern(n, sectors int) LatticePattern {
 		}
 	}
 	scale := float32(1.1)
-	if sectors > 8 {
+	if sectors >= 16 {
+		scale = 0.65
+	} else if sectors > 8 {
 		scale = 0.85
 	}
 	return LatticePattern{Cells: cells, Loop: float32(sectors), Scale: scale, Lit: 0.35}
@@ -635,38 +906,61 @@ func latticeRadarPattern(n, sectors int) LatticePattern {
 
 func latticeStreamPattern(n int) LatticePattern {
 	cells := make([]int, n*n)
-	offsets := [5]int{0, 2, 1, 3, 0}
+	offsets := [maxLatticeGrid]int{0, 2, 1, 3, 0, 2, 3, 1, 4, 2}
 	for r := range n {
 		dy := (n - 1) - r
 		for c := range n {
 			cells[r*n+c] = offsets[c] + dy
 		}
 	}
-	return LatticePattern{Cells: cells, Loop: float32(n) + 1.5, Scale: 1.15, Lit: 0.45}
+	return LatticePattern{
+		Cells: cells,
+		Loop:  float32(n) + 1.5,
+		Scale: min(1.15, max(0.55, 4.8/float32(n))),
+		Lit:   0.45,
+	}
+}
+
+func clampLatticeGrid(n int) int {
+	return min(max(n, minLatticeGrid), maxLatticeGrid)
 }
 
 func latticeGridSize(grid int, pat LatticePattern) int {
-	if grid == 3 || grid == 4 || grid == 5 {
+	if grid >= minLatticeGrid && grid <= maxLatticeGrid {
 		return grid
 	}
-	switch {
-	case len(pat.Cells) > 16:
-		return 5
-	case len(pat.Cells) > 9:
-		return 4
-	default:
-		return 3
+	if len(pat.Cells) == 0 {
+		return minLatticeGrid
 	}
+	n := int(math.Ceil(math.Sqrt(float64(len(pat.Cells)))))
+	return clampLatticeGrid(n)
+}
+
+func latticeMetrics(n int, size, cellSize, gap float32) (cell, g float32) {
+	defCell, defGap := latticeDefaultMetrics(n)
+	if cellSize > 0 {
+		return cellSize, positiveOr(gap, defGap)
+	}
+	if size > 0 {
+		maxGap := max(float32(0), (size-float32(n))/float32(n-1))
+		desiredGap := size / float32(3*n-1)
+		if gap > 0 {
+			desiredGap = gap
+		}
+		g = min(desiredGap, maxGap)
+		return max(1, (size-float32(n-1)*g)/float32(n)), g
+	}
+	return defCell, positiveOr(gap, defGap)
 }
 
 func latticeDefaultMetrics(n int) (cell, gap float32) {
 	switch n {
+	case 3:
+		return 6, 2
 	case 4:
 		return 4, 2
-	case 5:
-		return 3, 2
 	default:
-		return 6, 2
+		return 3, 2
 	}
 }
 
@@ -725,11 +1019,6 @@ func latticeDefaultColor(role latticeColorRole, t *Theme) fairy.Color {
 		return t.Foreground
 	}
 }
-
-const (
-	maxLatticeCells = 25
-	latticeMorphDur = 200 * time.Millisecond
-)
 
 type latticeCellSnapshot struct {
 	alpha float32
@@ -828,7 +1117,7 @@ var (
 	latticeEase  = motion.Bezier(0.2, 0.25, 0.1, 0.25, 1)
 )
 
-// LatticeStatus displays a status as a 3×3, 4×4 or 5×5 grid of cells, an
+// LatticeStatus displays a status as a 3×3 to 10×10 grid of cells, an
 // optional label and an elapsed-time timer. Active statuses animate a pattern
 // (or fill determinately when Progress > 0), paused and terminal statuses morph
 // smoothly into static or breathing marks, and pausing preserves the elapsed
@@ -868,9 +1157,7 @@ func LatticeStatus(p LatticeStatusProps) *fairy.El {
 	mask := latticeStatusMask(p.Status, n)
 
 	color := cmp.Or(p.Color, latticeDefaultColor(spec.color, t))
-	defCell, defGap := latticeDefaultMetrics(n)
-	cell := positiveOr(p.CellSize, defCell)
-	gap := positiveOr(p.Gap, defGap)
+	cell, gap := latticeMetrics(n, p.Size, p.CellSize, p.Gap)
 	fontSize := positiveOr(p.FontSize, t.FontSize)
 	step := positiveOr(p.Step, 90*time.Millisecond)
 	idle := min(positiveOr(p.IdleOpacity, 0.15), 1)
@@ -963,7 +1250,7 @@ func LatticeStatus(p LatticeStatusProps) *fairy.El {
 			}
 			for i := range count {
 				a := idle
-				if mask&(1<<uint(i)) != 0 {
+				if mask.has(i) {
 					a = litAlpha
 				}
 				target[i] = latticeCellSnapshot{alpha: a, color: color}
@@ -971,7 +1258,7 @@ func LatticeStatus(p LatticeStatusProps) *fairy.El {
 		default:
 			for i := range count {
 				a := idle
-				if mask&(1<<uint(i)) != 0 {
+				if mask.has(i) {
 					a = staticPeak
 				}
 				target[i] = latticeCellSnapshot{alpha: a, color: color}
@@ -1005,9 +1292,10 @@ func LatticeStatus(p LatticeStatusProps) *fairy.El {
 
 			x := margin + float32(i%n)*(cell+gap)
 			y := margin + float32(i/n)*(cell+gap)
-			if p.Glow && cur.alpha > idle*0.6 {
+			if p.Glow && cur.alpha > idle+0.05 {
 				halo := cmp.Or(p.GlowColor, cur.color)
-				pt.Shadow(x, y, cell, cell, radius, cell*1.2, cell*0.12, alpha(halo, cur.alpha))
+				strength := min(1, (cur.alpha-idle)/max(1-idle, 0.01))
+				pt.Shadow(x, y, cell, cell, radius, cell*1.2, cell*0.12, alpha(halo, strength))
 			}
 			pt.RoundRect(x, y, cell, cell, radius, alpha(cur.color, cur.alpha))
 		}

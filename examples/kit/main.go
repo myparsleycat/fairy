@@ -618,9 +618,10 @@ func (a *app) feedback() *fairy.El {
 				a.status = kit.LatticeState(n)
 			}).W(160),
 			kit.LatticeStatus(kit.LatticeStatusProps{ID: "grid3", Status: a.status, Grid: 3}),
-			kit.LatticeStatus(kit.LatticeStatusProps{ID: "grid4", Status: a.status, Grid: 4, Square: true, Glow: true}),
-			kit.LatticeStatus(kit.LatticeStatusProps{ID: "grid5", Status: a.status, Grid: 5, Progress: a.progress}),
-			kit.LatticeStatus(kit.LatticeStatusProps{ID: "icon5", Status: a.status, Grid: 5, HideLabel: true, HideTimer: true}),
+			kit.LatticeStatus(kit.LatticeStatusProps{ID: "grid5", Status: a.status, Grid: 5, Square: true, Glow: true}),
+			kit.LatticeStatus(kit.LatticeStatusProps{ID: "grid8", Status: a.status, Grid: 8, Size: 38}),
+			kit.LatticeStatus(kit.LatticeStatusProps{ID: "grid10", Status: a.status, Grid: 10, Progress: a.progress}),
+			kit.LatticeStatus(kit.LatticeStatusProps{ID: "icon10", Status: a.status, Grid: 10, Size: 40, HideLabel: true, HideTimer: true}),
 		).Gap(20).Align(fairy.Center).Wrap(),
 		fairy.Row(kit.Skeleton().Size(40, 40).Radius(20),
 			fairy.Col(kit.Skeleton().H(12).WPct(0.7), kit.Skeleton().H(12).WPct(0.45)).Gap(8).Grow(1)).Gap(12).Align(fairy.Center),
