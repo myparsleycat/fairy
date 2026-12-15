@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -12,22 +11,35 @@ import (
 	"github.com/myparsleycat/fairy/motion"
 )
 
-// LoaderStatus is what a LatticeLoader shows.
-type LoaderStatus uint8
+// LatticeState is the status a LatticeStatus displays.
+type LatticeState uint8
 
 const (
-	LoaderWorking LoaderStatus = iota
-	LoaderDone
-	LoaderFailed
+	LatticeIdle LatticeState = iota
+	LatticeQueued
+	LatticeWorking
+	LatticeUploading
+	LatticeDownloading
+	LatticeSyncing
+	LatticeConnecting
+	LatticeScanning
+	LatticeStreaming
+	LatticePaused
+	LatticeAttention
+	LatticeDone
+	LatticeWarning
+	LatticeFailed
+	LatticeCanceled
+	LatticeOnline
+	LatticeOffline
 )
 
-// LatticePattern is the order in which a LatticeLoader lights its cells. The
-// Lattice functions return a new one on each call, so changing it leaves the
-// patterns of other loaders as they are.
+// LatticePattern is the order in which a LatticeStatus lights its cells while
+// animating. The Lattice* functions return a fresh copy on each call.
 type LatticePattern struct {
 	// Cells holds the step at which each cell lights, row by row. Up to 9
-	// cells make a 3×3 grid and up to 16 a 4×4 grid; missing cells and
-	// negative steps are holes, which stay dim.
+	// cells make a 3×3 grid, up to 16 a 4×4 grid and up to 25 a 5×5 grid;
+	// missing cells and negative steps are holes, which stay dim.
 	Cells []int
 	// Loop is the length of a cycle in steps; 0 means the last step plus 4.2.
 	Loop float32
@@ -98,120 +110,767 @@ func LatticePulse() LatticePattern {
 	return LatticePattern{Cells: []int{2, 1, 1, 2, 1, 0, 0, 1, 1, 0, 0, 1, 2, 1, 1, 2}, Loop: 2.4, Scale: 2.5, Lit: 0.45}
 }
 
-// The cells lit by the check and the cross shown when work ends, per grid side.
-var latticeMarks = map[int][2][]int{
-	3: {{2, 3, 5, 7}, {0, 2, 4, 6, 8}},
-	4: {{7, 8, 10, 13}, {0, 3, 5, 6, 9, 10, 12, 15}},
+// LatticeOrbit5 circles the edge of a 5×5 grid clockwise; the inner 3×3 stays dark.
+func LatticeOrbit5() LatticePattern {
+	return LatticePattern{
+		Cells: []int{
+			0, 1, 2, 3, 4,
+			15, -1, -1, -1, 5,
+			14, -1, -1, -1, 6,
+			13, -1, -1, -1, 7,
+			12, 11, 10, 9, 8,
+		},
+		Loop:  8,
+		Scale: 0.9,
+		Lit:   0.45,
+	}
 }
 
-// LatticeLoaderProps configures a LatticeLoader. Zero fields take the
-// defaults noted beside them.
-type LatticeLoaderProps struct {
-	// ID keeps the loader's timer and last mark across builds. It is
-	// required: loaders with the same ID, including an empty one, share them.
+// LatticeSnake5 runs through the rows of a 5×5 grid, alternating direction.
+func LatticeSnake5() LatticePattern {
+	return LatticePattern{
+		Cells: []int{
+			0, 1, 2, 3, 4,
+			9, 8, 7, 6, 5,
+			10, 11, 12, 13, 14,
+			19, 18, 17, 16, 15,
+			20, 21, 22, 23, 24,
+		},
+		Loop:  25,
+		Scale: 0.75,
+		Lit:   0.25,
+	}
+}
+
+// LatticeSweep5 crosses a 5×5 grid diagonally from the top-left corner.
+func LatticeSweep5() LatticePattern {
+	return LatticePattern{
+		Cells: []int{
+			0, 1, 2, 3, 4,
+			1, 2, 3, 4, 5,
+			2, 3, 4, 5, 6,
+			3, 4, 5, 6, 7,
+			4, 5, 6, 7, 8,
+		},
+		Loop:  7,
+		Scale: 0.9,
+		Lit:   0.45,
+	}
+}
+
+// LatticeRipple5 spreads from the center of a 5×5 grid to its corners.
+func LatticeRipple5() LatticePattern {
+	return LatticePattern{
+		Cells: []int{
+			4, 3, 2, 3, 4,
+			3, 2, 1, 2, 3,
+			2, 1, 0, 1, 2,
+			3, 2, 1, 2, 3,
+			4, 3, 2, 3, 4,
+		},
+		Loop:  4.8,
+		Scale: 1.4,
+		Lit:   0.45,
+	}
+}
+
+// LatticeRadar5 sweeps a 5×5 grid clockwise around its center.
+func LatticeRadar5() LatticePattern {
+	return latticeRadarPattern(5, 12)
+}
+
+// LatticeRain5 runs down the columns of a 5×5 grid, starting each at a different step.
+func LatticeRain5() LatticePattern {
+	return LatticePattern{
+		Cells: []int{
+			0, 3, 1, 4, 2,
+			1, 4, 2, 5, 3,
+			2, 5, 3, 6, 4,
+			3, 6, 4, 7, 5,
+			4, 7, 5, 8, 6,
+		},
+		Loop:  5,
+		Scale: 1,
+		Lit:   0.35,
+	}
+}
+
+// LatticeStatusProps configures a LatticeStatus. Zero fields take the defaults
+// noted beside them.
+type LatticeStatusProps struct {
+	// ID keeps the status's timer and cell transition state across builds. It
+	// is required: components with the same ID, including an empty one, share
+	// them.
 	ID     string
-	Status LoaderStatus
-	// Label is shown while working, DoneLabel when done and FailedLabel when
-	// failed. DoneLabel and FailedLabel default to Messages.LoaderDone and
-	// Messages.LoaderFailed.
-	Label       string
-	DoneLabel   string
-	FailedLabel string
-	Pattern     LatticePattern // LatticeOrbit()
+	Status LatticeState
+	// Label overrides the default text for Status from Messages.
+	Label string
+	// HideLabel hides the visible text while keeping the status announced to
+	// screen readers.
+	HideLabel bool
+	// Grid selects the grid side: 3, 4 or 5. Zero infers the side from Pattern
+	// (up to 9 → 3, up to 16 → 4, up to 25 → 5), defaulting to 3 when Pattern
+	// is empty.
+	Grid int
+	// Pattern overrides the animated pattern used by active statuses.
+	Pattern LatticePattern
+	// Progress, when positive, switches active work/transfer statuses to a
+	// determinate fill in [0, 1] across the grid cells.
+	Progress float64
 	// Square draws cells as rounded squares instead of dots.
-	Square      bool
-	Color       fairy.Color   // Foreground
-	DoneColor   fairy.Color   // Success
-	FailedColor fairy.Color   // Destructive
-	CellSize    float32       // 6
-	Gap         float32       // 2
+	Square bool
+	// Color overrides the status's default theme color.
+	Color fairy.Color
+	// CellSize and Gap default by grid side so 3×3, 4×4 and 5×5 keep a uniform
+	// outer footprint (6/2, 4/2 and 3/2).
+	CellSize    float32
+	Gap         float32
 	FontSize    float32       // Theme.FontSize
-	Step        time.Duration // 90ms between steps of the pattern
+	Step        time.Duration // 90ms between steps of an animated pattern
 	IdleOpacity float32       // 0.15, the opacity of unlit cells
 	// Glow surrounds lit cells with a blurred halo in GlowColor, which
-	// defaults to the cell's color.
+	// defaults to each cell's color.
 	Glow      bool
 	GlowColor fairy.Color
 	HideTimer bool
-	// Elapsed replaces the measured time shown by the timer. The loader
-	// measures up to the last frame it drew while working, so pass the time
-	// the work took when the loader was off screen or the window minimized as
-	// the work ended, or when the loader is first shown already done.
+	// Elapsed replaces the measured time shown by the timer, for example when
+	// a status is first shown already finished or reports a server-side
+	// duration.
 	Elapsed time.Duration
 }
 
-type latticeState struct {
-	status LoaderStatus
-	failed bool      // whether the mark is the cross rather than the check
-	start  time.Time // when the cells started, on the paint clock; zero until painted
-	ran    time.Duration
-	timer  *fairy.Live[string]
+type latticeVisualMode uint8
+
+const (
+	latticeModeStatic latticeVisualMode = iota
+	latticeModeBreath
+	latticeModePattern
+)
+
+type latticeTimerMode uint8
+
+const (
+	latticeTimerHidden latticeTimerMode = iota
+	latticeTimerRun
+	latticeTimerPause
+	latticeTimerStop
+)
+
+type latticeColorRole uint8
+
+const (
+	latticeColorForeground latticeColorRole = iota
+	latticeColorMuted
+	latticeColorSuccess
+	latticeColorWarning
+	latticeColorDestructive
+)
+
+type latticeStatusSpec struct {
+	visual        latticeVisualMode
+	timer         latticeTimerMode
+	color         latticeColorRole
+	allowProgress bool
+	staticPeak    float32 // 0 means 1
 }
 
-// advance sets the measured time to now on the paint clock, starting the
-// clock at the first call after work began.
+var latticeSpecs = [...]latticeStatusSpec{
+	LatticeIdle:        {visual: latticeModeStatic, timer: latticeTimerHidden, color: latticeColorMuted, staticPeak: 0.65},
+	LatticeQueued:      {visual: latticeModePattern, timer: latticeTimerHidden, color: latticeColorMuted},
+	LatticeWorking:     {visual: latticeModePattern, timer: latticeTimerRun, color: latticeColorForeground, allowProgress: true},
+	LatticeUploading:   {visual: latticeModePattern, timer: latticeTimerRun, color: latticeColorForeground, allowProgress: true},
+	LatticeDownloading: {visual: latticeModePattern, timer: latticeTimerRun, color: latticeColorForeground, allowProgress: true},
+	LatticeSyncing:     {visual: latticeModePattern, timer: latticeTimerRun, color: latticeColorForeground, allowProgress: true},
+	LatticeConnecting:  {visual: latticeModePattern, timer: latticeTimerRun, color: latticeColorForeground},
+	LatticeScanning:    {visual: latticeModePattern, timer: latticeTimerRun, color: latticeColorForeground, allowProgress: true},
+	LatticeStreaming:   {visual: latticeModePattern, timer: latticeTimerRun, color: latticeColorForeground},
+	LatticePaused:      {visual: latticeModeStatic, timer: latticeTimerPause, color: latticeColorWarning},
+	LatticeAttention:   {visual: latticeModeBreath, timer: latticeTimerPause, color: latticeColorWarning},
+	LatticeDone:        {visual: latticeModeStatic, timer: latticeTimerStop, color: latticeColorSuccess},
+	LatticeWarning:     {visual: latticeModeStatic, timer: latticeTimerStop, color: latticeColorWarning},
+	LatticeFailed:      {visual: latticeModeStatic, timer: latticeTimerStop, color: latticeColorDestructive},
+	LatticeCanceled:    {visual: latticeModeStatic, timer: latticeTimerStop, color: latticeColorMuted},
+	LatticeOnline:      {visual: latticeModeBreath, timer: latticeTimerHidden, color: latticeColorSuccess},
+	LatticeOffline:     {visual: latticeModeStatic, timer: latticeTimerHidden, color: latticeColorMuted},
+}
+
+func latticeSpec(s LatticeState) latticeStatusSpec {
+	if int(s) < len(latticeSpecs) {
+		return latticeSpecs[s]
+	}
+	return latticeSpecs[LatticeIdle]
+}
+
+func latticeMask(rows ...string) uint32 {
+	var mask uint32
+	idx := 0
+	for _, row := range rows {
+		for i := range len(row) {
+			if row[i] == '#' {
+				mask |= 1 << uint(idx)
+			}
+			idx++
+		}
+	}
+	return mask
+}
+
+// latticeMarkMasks maps a status to its lit-cell bitmasks for [3×3, 4×4, 5×5].
+var latticeMarkMasks = map[LatticeState][3]uint32{
+	LatticeIdle: {
+		latticeMask(
+			"...",
+			".#.",
+			"...",
+		),
+		latticeMask(
+			"....",
+			".##.",
+			".##.",
+			"....",
+		),
+		latticeMask(
+			".....",
+			".....",
+			"..#..",
+			".....",
+			".....",
+		),
+	},
+	LatticePaused: {
+		latticeMask(
+			"#.#",
+			"#.#",
+			"#.#",
+		),
+		latticeMask(
+			"#..#",
+			"#..#",
+			"#..#",
+			"#..#",
+		),
+		latticeMask(
+			".#.#.",
+			".#.#.",
+			".#.#.",
+			".#.#.",
+			".#.#.",
+		),
+	},
+	LatticeAttention: {
+		latticeMask(
+			".#.",
+			"###",
+			".#.",
+		),
+		latticeMask(
+			".##.",
+			"#..#",
+			"#..#",
+			".##.",
+		),
+		latticeMask(
+			".###.",
+			"...#.",
+			"..#..",
+			".....",
+			"..#..",
+		),
+	},
+	LatticeDone: {
+		latticeMask(
+			"..#",
+			"#.#",
+			".#.",
+		),
+		latticeMask(
+			"....",
+			"...#",
+			"#.#.",
+			".#..",
+		),
+		latticeMask(
+			".....",
+			"....#",
+			"...#.",
+			"#.#..",
+			".#...",
+		),
+	},
+	LatticeWarning: {
+		latticeMask(
+			".#.",
+			"#.#",
+			"###",
+		),
+		latticeMask(
+			".##.",
+			".##.",
+			"....",
+			".##.",
+		),
+		latticeMask(
+			"..#..",
+			"..#..",
+			"..#..",
+			".....",
+			"..#..",
+		),
+	},
+	LatticeFailed: {
+		latticeMask(
+			"#.#",
+			".#.",
+			"#.#",
+		),
+		latticeMask(
+			"#..#",
+			".##.",
+			".##.",
+			"#..#",
+		),
+		latticeMask(
+			"#...#",
+			".#.#.",
+			"..#..",
+			".#.#.",
+			"#...#",
+		),
+	},
+	LatticeCanceled: {
+		latticeMask(
+			"..#",
+			".#.",
+			"#..",
+		),
+		latticeMask(
+			"...#",
+			"..#.",
+			".#..",
+			"#...",
+		),
+		latticeMask(
+			"....#",
+			"...#.",
+			"..#..",
+			".#...",
+			"#....",
+		),
+	},
+	LatticeOnline: {
+		latticeMask(
+			"...",
+			".#.",
+			"...",
+		),
+		latticeMask(
+			"....",
+			".##.",
+			".##.",
+			"....",
+		),
+		latticeMask(
+			".....",
+			"..#..",
+			".###.",
+			"..#..",
+			".....",
+		),
+	},
+	LatticeOffline: {
+		latticeMask(
+			"###",
+			"#.#",
+			"###",
+		),
+		latticeMask(
+			".##.",
+			"#..#",
+			"#..#",
+			".##.",
+		),
+		latticeMask(
+			".###.",
+			"#...#",
+			"#...#",
+			"#...#",
+			".###.",
+		),
+	},
+}
+
+func latticeStatusMask(s LatticeState, n int) uint32 {
+	masks, ok := latticeMarkMasks[s]
+	if !ok {
+		return 0
+	}
+	return masks[n-3]
+}
+
+func latticeStatusPattern(s LatticeState, n int) LatticePattern {
+	switch s {
+	case LatticeQueued:
+		return latticeQueuedPattern(n)
+	case LatticeUploading:
+		return latticeChevronVerticalPattern(n, true)
+	case LatticeDownloading:
+		return latticeChevronVerticalPattern(n, false)
+	case LatticeSyncing:
+		return latticeSyncPattern(n)
+	case LatticeConnecting:
+		switch n {
+		case 4:
+			return LatticePulse()
+		case 5:
+			return LatticeRipple5()
+		default:
+			return LatticeRipple()
+		}
+	case LatticeScanning:
+		switch n {
+		case 3:
+			return latticeRadarPattern(3, 8)
+		case 4:
+			return LatticeSpin()
+		default:
+			return LatticeRadar5()
+		}
+	case LatticeStreaming:
+		return latticeStreamPattern(n)
+	default:
+		switch n {
+		case 4:
+			return LatticeOrbit4()
+		case 5:
+			return LatticeOrbit5()
+		default:
+			return LatticeOrbit()
+		}
+	}
+}
+
+func latticeQueuedPattern(n int) LatticePattern {
+	cells := make([]int, n*n)
+	for i := range cells {
+		cells[i] = -1
+	}
+	rStart, rEnd := n/2, n/2
+	if n == 4 {
+		rStart, rEnd = 1, 2
+	}
+	for r := rStart; r <= rEnd; r++ {
+		for c := range n {
+			cells[r*n+c] = c
+		}
+	}
+	return LatticePattern{Cells: cells, Loop: float32(n) + 2, Scale: 2, Lit: 0.42}
+}
+
+func latticeChevronVerticalPattern(n int, up bool) LatticePattern {
+	cells := make([]int, n*n)
+	center := float64(n-1) / 2
+	for r := range n {
+		dy := r
+		if up {
+			dy = (n - 1) - r
+		}
+		for c := range n {
+			dx := int(math.Floor(math.Abs(float64(c) - center)))
+			cells[r*n+c] = dy + dx
+		}
+	}
+	return LatticePattern{Cells: cells, Loop: float32(n) + 2.6, Scale: 1.1, Lit: 0.48}
+}
+
+func latticeSyncPattern(n int) LatticePattern {
+	cells := make([]int, n*n)
+	for i := range cells {
+		cells[i] = -1
+	}
+	for r := range n {
+		up := (n - 1) - r
+		down := r
+		switch n {
+		case 3:
+			cells[r*n+0] = up
+			cells[r*n+2] = down
+		case 4:
+			cells[r*n+0] = up
+			cells[r*n+3] = down
+		case 5:
+			cells[r*n+0] = up + 1
+			cells[r*n+1] = up
+			cells[r*n+3] = down
+			cells[r*n+4] = down + 1
+		}
+	}
+	return LatticePattern{Cells: cells, Loop: float32(n) + 2, Scale: 1.25, Lit: 0.48}
+}
+
+func latticeRadarPattern(n, sectors int) LatticePattern {
+	cells := make([]int, n*n)
+	center := float64(n-1) / 2
+	for r := range n {
+		for c := range n {
+			dx := float64(c) - center
+			dy := float64(r) - center
+			if dx == 0 && dy == 0 {
+				cells[r*n+c] = -1
+				continue
+			}
+			angle := math.Atan2(dx, -dy)
+			if angle < 0 {
+				angle += 2 * math.Pi
+			}
+			step := int(math.Floor(angle/(2*math.Pi)*float64(sectors)+0.5)) % sectors
+			cells[r*n+c] = step
+		}
+	}
+	scale := float32(1.1)
+	if sectors > 8 {
+		scale = 0.85
+	}
+	return LatticePattern{Cells: cells, Loop: float32(sectors), Scale: scale, Lit: 0.35}
+}
+
+func latticeStreamPattern(n int) LatticePattern {
+	cells := make([]int, n*n)
+	offsets := [5]int{0, 2, 1, 3, 0}
+	for r := range n {
+		dy := (n - 1) - r
+		for c := range n {
+			cells[r*n+c] = offsets[c] + dy
+		}
+	}
+	return LatticePattern{Cells: cells, Loop: float32(n) + 1.5, Scale: 1.15, Lit: 0.45}
+}
+
+func latticeGridSize(grid int, pat LatticePattern) int {
+	if grid == 3 || grid == 4 || grid == 5 {
+		return grid
+	}
+	switch {
+	case len(pat.Cells) > 16:
+		return 5
+	case len(pat.Cells) > 9:
+		return 4
+	default:
+		return 3
+	}
+}
+
+func latticeDefaultMetrics(n int) (cell, gap float32) {
+	switch n {
+	case 4:
+		return 4, 2
+	case 5:
+		return 3, 2
+	default:
+		return 6, 2
+	}
+}
+
+func latticeDefaultLabel(s LatticeState) string {
+	switch s {
+	case LatticeIdle:
+		return Messages.StatusIdle
+	case LatticeQueued:
+		return Messages.StatusQueued
+	case LatticeWorking:
+		return Messages.Working
+	case LatticeUploading:
+		return Messages.StatusUploading
+	case LatticeDownloading:
+		return Messages.StatusDownloading
+	case LatticeSyncing:
+		return Messages.StatusSyncing
+	case LatticeConnecting:
+		return Messages.StatusConnecting
+	case LatticeScanning:
+		return Messages.StatusScanning
+	case LatticeStreaming:
+		return Messages.StatusStreaming
+	case LatticePaused:
+		return Messages.StatusPaused
+	case LatticeAttention:
+		return Messages.NeedsAttention
+	case LatticeDone:
+		return Messages.StatusDone
+	case LatticeWarning:
+		return Messages.StatusWarning
+	case LatticeFailed:
+		return Messages.StatusFailed
+	case LatticeCanceled:
+		return Messages.StatusCanceled
+	case LatticeOnline:
+		return Messages.StatusOnline
+	case LatticeOffline:
+		return Messages.StatusOffline
+	default:
+		return Messages.StatusIdle
+	}
+}
+
+func latticeDefaultColor(role latticeColorRole, t *Theme) fairy.Color {
+	switch role {
+	case latticeColorMuted:
+		return t.MutedForeground
+	case latticeColorSuccess:
+		return t.Success
+	case latticeColorWarning:
+		return t.Warning
+	case latticeColorDestructive:
+		return t.Destructive
+	default:
+		return t.Foreground
+	}
+}
+
+const (
+	maxLatticeCells = 25
+	latticeMorphDur = 200 * time.Millisecond
+)
+
+type latticeCellSnapshot struct {
+	alpha float32
+	color fairy.Color
+}
+
+type latticeState struct {
+	initialized bool
+	status      LatticeState
+	grid        int
+	timerMode   latticeTimerMode
+	start       time.Time
+	base        time.Duration
+	ran         time.Duration
+	animStart   time.Time
+	morphStart  time.Time
+	morphActive bool
+	from        [maxLatticeCells]latticeCellSnapshot
+	last        [maxLatticeCells]latticeCellSnapshot
+	hasLast     bool
+	timer       *fairy.Live[string]
+}
+
+// advance updates the measured time up to now, continuing from base when
+// resuming after a pause.
 func (s *latticeState) advance(now time.Time) {
 	if s.start.IsZero() {
 		s.start = now
 	}
-	s.ran = now.Sub(s.start)
+	if dt := now.Sub(s.start); dt > 0 {
+		s.ran = s.base + dt
+	}
+}
+
+// transition settles any running timer up to now and updates timer and morph
+// state when the displayed status or grid side changes.
+func (s *latticeState) transition(next LatticeState, grid int, reducedMotion bool, now time.Time) {
+	spec := latticeSpec(next)
+	if !s.initialized {
+		s.initialized = true
+		s.status = next
+		s.grid = grid
+		s.timerMode = spec.timer
+		if spec.timer == latticeTimerRun {
+			s.start = now
+		}
+		return
+	}
+	if s.timerMode == latticeTimerRun {
+		s.advance(now)
+	}
+	if next == s.status && grid == s.grid {
+		return
+	}
+
+	prevMode := s.timerMode
+	switch spec.timer {
+	case latticeTimerHidden:
+		s.start, s.base, s.ran = time.Time{}, 0, 0
+	case latticeTimerRun:
+		switch prevMode {
+		case latticeTimerRun:
+			// Already settled above; keep counting seamlessly across chained active phases.
+		case latticeTimerPause:
+			s.base = s.ran
+			s.start = now
+		default:
+			s.base, s.ran = 0, 0
+			s.start = now
+		}
+	case latticeTimerPause, latticeTimerStop:
+		s.base = s.ran
+		s.start = time.Time{}
+	}
+
+	if grid == s.grid && s.hasLast && !reducedMotion {
+		s.from = s.last
+		s.morphStart = time.Time{}
+		s.morphActive = true
+	} else {
+		s.morphActive = false
+		if grid != s.grid {
+			s.hasLast = false
+		}
+	}
+	if next != s.status {
+		s.animStart = time.Time{}
+	}
+	s.status = next
+	s.grid = grid
+	s.timerMode = spec.timer
 }
 
 var (
 	latticeInOut = motion.Bezier(1, 0.77, 0, 0.175, 1)
 	latticeEase  = motion.Bezier(0.2, 0.25, 0.1, 0.25, 1)
-	latticeOut   = motion.Bezier(0.2, 0.23, 1, 0.32, 1)
-	latticeLeave = motion.Bezier(0.16, 0.23, 1, 0.32, 1)
 )
 
-// LatticeLoader shows work in progress as a grid of cells lit in a pattern,
-// a label and the time since it started. When Status leaves LoaderWorking the
-// cells turn into a check (LoaderDone) or a cross (LoaderFailed) in
-// DoneColor or FailedColor, the label changes and the timer stops. With
-// ReducedMotion every cell pulses together. Screen readers announce the label
-// and, when the work ends, the time it took unless HideTimer is set.
-func LatticeLoader(p LatticeLoaderProps) *fairy.El {
+// LatticeStatus displays a status as a 3×3, 4×4 or 5×5 grid of cells, an
+// optional label and an elapsed-time timer. Active statuses animate a pattern
+// (or fill determinately when Progress > 0), paused and terminal statuses morph
+// smoothly into static or breathing marks, and pausing preserves the elapsed
+// duration until work resumes.
+func LatticeStatus(p LatticeStatusProps) *fairy.El {
 	t := &current
+	spec := latticeSpec(p.Status)
+	n := latticeGridSize(p.Grid, p.Pattern)
+	count := n * n
+
 	st := fairy.Local[latticeState]("kit.lattice:" + p.ID)
 	if st.timer == nil {
 		st.timer = fairy.NewLive("")
 	}
-	if p.Status != st.status {
-		if p.Status == LoaderWorking {
-			st.start, st.ran = time.Time{}, 0
-		} else {
-			st.failed = p.Status == LoaderFailed
-		}
-		st.status = p.Status
-	}
+	st.transition(p.Status, n, fairy.ReducedMotion(), time.Now())
 
 	pat := p.Pattern
-	if len(pat.Cells) == 0 {
-		pat = LatticeOrbit()
+	if spec.visual == latticeModePattern && len(pat.Cells) == 0 {
+		pat = latticeStatusPattern(p.Status, n)
 	}
-	n := 3
-	if len(pat.Cells) > 9 {
-		n = 4
-	}
-	cells := make([]int, n*n)
-	for i := range cells {
-		cells[i] = -1
-		if i < len(pat.Cells) {
-			cells[i] = pat.Cells[i]
+	var cells [maxLatticeCells]int
+	maxStep := 0
+	if spec.visual == latticeModePattern {
+		for i := range count {
+			cells[i] = -1
+			if i < len(pat.Cells) {
+				cells[i] = pat.Cells[i]
+				if pat.Cells[i] > maxStep {
+					maxStep = pat.Cells[i]
+				}
+			}
 		}
 	}
-	loop := positiveOr(pat.Loop, float32(max(0, slices.Max(cells)))+4.2)
+	loop := positiveOr(pat.Loop, float32(maxStep)+4.2)
 	scale := positiveOr(pat.Scale, 1)
 	lit := min(positiveOr(pat.Lit, 0.62), 1)
+	mask := latticeStatusMask(p.Status, n)
 
-	color := cmp.Or(p.Color, t.Foreground)
-	markColor := cmp.Or(p.DoneColor, t.Success)
-	if st.failed {
-		markColor = cmp.Or(p.FailedColor, t.Destructive)
-	}
-	glow, markGlow := cmp.Or(p.GlowColor, color), cmp.Or(p.GlowColor, markColor)
-	cell := positiveOr(p.CellSize, 6)
-	gap := positiveOr(p.Gap, 2)
+	color := cmp.Or(p.Color, latticeDefaultColor(spec.color, t))
+	defCell, defGap := latticeDefaultMetrics(n)
+	cell := positiveOr(p.CellSize, defCell)
+	gap := positiveOr(p.Gap, defGap)
 	fontSize := positiveOr(p.FontSize, t.FontSize)
 	step := positiveOr(p.Step, 90*time.Millisecond)
 	idle := min(positiveOr(p.IdleOpacity, 0.15), 1)
@@ -219,7 +878,10 @@ func LatticeLoader(p LatticeLoaderProps) *fairy.El {
 	if !p.Square {
 		radius = cell / 2
 	}
-	working, failed := p.Status == LoaderWorking, p.Status == LoaderFailed
+	gridSide := float32(n)*cell + float32(n-1)*gap
+
+	useProgress := spec.allowProgress && p.Progress > 0
+	progress := min(max(p.Progress, 0), 1)
 
 	const tenth = 100 * time.Millisecond
 	shown := st.ran / tenth
@@ -230,135 +892,185 @@ func LatticeLoader(p LatticeLoaderProps) *fairy.El {
 		st.timer.Set(s)
 	}
 
-	// The halo spreads about two cells past the grid; the canvas reaches over
-	// it so its clip does not cut the halo.
 	var margin float32
 	if p.Glow {
 		margin = 2 * cell
 	}
 	d := step.Seconds() * float64(scale)
-	run := fairy.Canvas(func(pt *fairy.Painter) {
-		if working {
-			now := pt.Now()
-			st.advance(now)
-			pt.RedrawAt(now.Add(time.Second / 60))
+	status := p.Status
+	staticPeak := positiveOr(spec.staticPeak, 1)
+
+	canvas := fairy.Canvas(func(pt *fairy.Painter) {
+		now := pt.Now()
+		if st.animStart.IsZero() {
+			st.animStart = now
 		}
-		elapsed, cycle, peak := st.ran.Seconds(), float64(loop)*d, float32(1)
+		animElapsed := now.Sub(st.animStart).Seconds()
 		reduced := fairy.ReducedMotion()
-		if reduced {
-			cycle, peak = 1.4, 0.7
+		needsRedraw := false
+
+		var target [maxLatticeCells]latticeCellSnapshot
+		switch {
+		case useProgress:
+			filled := progress * float64(count)
+			full := int(math.Floor(filled))
+			frac := float32(filled - float64(full))
+			for rank := range count {
+				idx := latticeProgressCell(status, n, rank)
+				a := idle
+				switch {
+				case rank < full:
+					a = 1
+				case rank == full && progress < 1:
+					base := idle + (1-idle)*frac
+					if reduced {
+						a = base
+					} else {
+						needsRedraw = true
+						wave := float32(0.5 - 0.5*math.Cos(animElapsed*2*math.Pi/1.1))
+						a = min(1, base+0.35*(1-base)*wave)
+					}
+				}
+				target[idx] = latticeCellSnapshot{alpha: a, color: color}
+			}
+		case spec.visual == latticeModePattern:
+			needsRedraw = true
+			cycle, peak := float64(loop)*d, float32(1)
+			if reduced {
+				cycle, peak = 1.4, 0.7
+			}
+			for i := range count {
+				unit := cells[i]
+				a := idle * 0.47
+				if unit >= 0 {
+					delay := float64(unit) * d
+					if reduced {
+						delay = 0
+					}
+					a = idle
+					if since := animElapsed - delay; since >= 0 {
+						a = latticeOpacity(float32(math.Mod(since, cycle)/cycle), lit, idle, peak)
+					}
+				}
+				target[i] = latticeCellSnapshot{alpha: a, color: color}
+			}
+		case spec.visual == latticeModeBreath:
+			litAlpha := float32(1)
+			if !reduced {
+				needsRedraw = true
+				wave := float32(0.5 - 0.5*math.Cos(animElapsed*2*math.Pi/1.8))
+				litAlpha = 0.42 + 0.58*wave
+			}
+			for i := range count {
+				a := idle
+				if mask&(1<<uint(i)) != 0 {
+					a = litAlpha
+				}
+				target[i] = latticeCellSnapshot{alpha: a, color: color}
+			}
+		default:
+			for i := range count {
+				a := idle
+				if mask&(1<<uint(i)) != 0 {
+					a = staticPeak
+				}
+				target[i] = latticeCellSnapshot{alpha: a, color: color}
+			}
 		}
-		for i, unit := range cells {
+
+		var morphT float32 = 1
+		if st.morphActive {
+			if st.morphStart.IsZero() {
+				st.morphStart = now
+			}
+			u := float32(now.Sub(st.morphStart).Seconds() / latticeMorphDur.Seconds())
+			if u < 1 {
+				morphT, _ = latticeEase.BezierAt(u)
+				needsRedraw = true
+			} else {
+				st.morphActive = false
+			}
+		}
+
+		for i := range count {
+			cur := target[i]
+			if morphT < 1 {
+				prev := st.from[i]
+				cur = latticeCellSnapshot{
+					alpha: prev.alpha + (cur.alpha-prev.alpha)*morphT,
+					color: prev.color.Mix(cur.color, morphT),
+				}
+			}
+			st.last[i] = cur
+
 			x := margin + float32(i%n)*(cell+gap)
 			y := margin + float32(i/n)*(cell+gap)
-			a := idle * 0.47
-			if unit >= 0 {
-				delay := float64(unit) * d
-				if reduced {
-					delay = 0
-				}
-				a = idle
-				if since := elapsed - delay; since >= 0 {
-					a = latticeOpacity(float32(math.Mod(since, cycle)/cycle), lit, idle, peak)
-				}
-				if p.Glow {
-					pt.Shadow(x, y, cell, cell, radius, cell*1.2, cell*0.12, alpha(glow, a))
-				}
+			if p.Glow && cur.alpha > idle*0.6 {
+				halo := cmp.Or(p.GlowColor, cur.color)
+				pt.Shadow(x, y, cell, cell, radius, cell*1.2, cell*0.12, alpha(halo, cur.alpha))
 			}
-			pt.RoundRect(x, y, cell, cell, radius, alpha(color, a))
+			pt.RoundRect(x, y, cell, cell, radius, alpha(cur.color, cur.alpha))
 		}
-	}).Top(-margin).Right(-margin).Bottom(-margin).Left(-margin).Opacity(0).Animate(latticeEase)
-	if working {
-		run.Opacity(1)
+		st.hasLast = true
+		if needsRedraw {
+			pt.RedrawAt(now.Add(time.Second / 60))
+		}
+	}).Top(-margin).Right(-margin).Bottom(-margin).Left(-margin)
+
+	gridBox := fairy.Box(canvas).Size(gridSide, gridSide).Shrink(0).Role(fairy.RoleHidden)
+
+	labelText := cmp.Or(p.Label, latticeDefaultLabel(p.Status))
+	showTimer := !p.HideTimer && (spec.timer != latticeTimerHidden || p.Elapsed > 0)
+
+	announce := labelText
+	if useProgress {
+		announce = fmt.Sprintf("%s %d%%", announce, int(math.Round(progress*100)))
+	}
+	if showTimer && spec.timer != latticeTimerRun {
+		announce += " " + st.timer.Get()
 	}
 
-	on := latticeMarks[n][0]
-	if st.failed {
-		on = latticeMarks[n][1]
-	}
-	mark := fairy.Col().Gap(gap)
-	for r := range n {
-		row := fairy.Row().Gap(gap)
-		for c := range n {
-			fill, a, halo := color, idle, markGlow.Alpha(0)
-			if slices.Contains(on, r*n+c) {
-				fill, a, halo = markColor, 1, markGlow
-			}
-			e := fairy.Box().Size(cell, cell).Radius(radius).Fill(fill).Opacity(a).Animate(latticeEase)
-			if p.Glow {
-				e.Shadow(0, 0, cell*1.2, cell*0.12, halo)
-			}
-			row.Child(e)
-		}
-		mark.Child(row)
-	}
-	if working {
-		mark.Opacity(0).Scale(0.9).Animate(latticeLeave).ScaleMotion(latticeLeave)
-	} else {
-		mark.Opacity(1).Scale(1).Animate(latticeEase).ScaleMotion(latticeOut)
-	}
-
-	doneLabel := cmp.Or(p.DoneLabel, Messages.LoaderDone)
-	failedLabel := cmp.Or(p.FailedLabel, Messages.LoaderFailed)
-	// The new label fades in and the old one goes at once, so that the old
-	// one does not cover the timer, which moves as soon as the width changes.
-	label := func(s string, active bool) *fairy.El {
-		e := fairy.Text(s).NoWrap()
-		if active {
-			return e.Animate(latticeEase)
-		}
-		return e.Opacity(0).Animate(motion.Instant).Top(0).Left(0)
-	}
-	announce := cmp.Or(p.Label, Messages.Working)
-	if !working {
-		announce = doneLabel
-		if failed {
-			announce = failedLabel
-		}
-		if !p.HideTimer {
-			announce += " " + st.timer.Get()
-		}
-	}
-
-	e := fairy.Row(
-		fairy.Box(run, mark).Shrink(0).Role(fairy.RoleHidden),
-		fairy.Box(
-			label(p.Label, working),
-			label(doneLabel, !working && !failed),
-			label(failedLabel, failed),
-		).Medium().Role(fairy.RoleHidden),
-	).Align(fairy.Center).Gap(fontSize * 0.625).FontSize(fontSize).LineHeight(fontSize).
+	e := fairy.Row(gridBox).Align(fairy.Center).Gap(fontSize * 0.625).FontSize(fontSize).LineHeight(fontSize).
 		Role(fairy.RoleStatusBar).Label(announce)
-	if p.HideTimer {
+	if !p.HideLabel && labelText != "" {
+		e.Child(fairy.Text(labelText).NoWrap().Medium().Role(fairy.RoleHidden))
+	}
+	if !showTimer {
 		return e
 	}
+
 	text := func(s string) *fairy.El {
 		return fairy.Text(s).NoWrap().Font(t.MonoFont).FontSize(fontSize * 0.875)
 	}
 	timer := fairy.Box().Role(fairy.RoleHidden)
 	live := text("").TextLive(st.timer).Opacity(0.6).Key("text")
-	if working && p.Elapsed <= 0 {
-		// TextLive keeps the width the text had at this build, and the view
-		// may not be built again while the time grows, as inside a Memo, so a
-		// hidden row of zeros gives the box the width of the longest time up
-		// to 99m 59.9s. The monospaced font draws every character as wide as a
-		// zero.
+	if spec.timer == latticeTimerRun && p.Elapsed <= 0 {
+		// TextLive keeps the width measured at build time; a hidden row of zeros
+		// reserves room up to 99m 59.9s so neighboring elements do not shift.
 		sizer := strings.Repeat("0", max(len("00m 00.0s"), len(st.timer.Get())+1))
 		timer.Child(text(sizer).Opacity(0).Key("sizer"))
-		// The timer keeps its own clock, so it runs while the grid is out of
-		// view. The clock comes before the text so that it updates the text
-		// before the text is drawn.
+		// Keep a dedicated clock so elapsed time advances even if the grid
+		// canvas is clipped out of view.
 		timer.Child(fairy.Canvas(func(pt *fairy.Painter) {
-			now := pt.Now()
-			st.advance(now)
+			st.advance(time.Now())
 			if s := latticeTime(st.ran / tenth); st.timer.Get() != s {
 				st.timer.Set(s)
 			}
-			pt.RedrawAt(now.Add(tenth - st.ran%tenth))
+			pt.RedrawAt(pt.Now().Add(tenth - st.ran%tenth))
 		}).Inset(0).Key("clock"))
 		live.Top(0).Left(0)
 	}
 	return e.Child(timer.Child(live))
+}
+
+// latticeProgressCell maps a 0..n*n-1 fill rank to a cell index: Uploading
+// fills bottom-to-top while other statuses fill top-to-bottom.
+func latticeProgressCell(status LatticeState, n, rank int) int {
+	r, c := rank/n, rank%n
+	if status == LatticeUploading {
+		r = (n - 1) - r
+	}
+	return r*n + c
 }
 
 // latticeOpacity returns a cell's opacity at phase (0 to 1) of its cycle: it

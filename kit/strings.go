@@ -54,10 +54,23 @@ type Strings struct {
 	Working        string
 	NeedsAttention string
 	Unread         string
-	// LoaderDone and LoaderFailed label a LatticeLoader after its work ended,
-	// followed by the time it took.
-	LoaderDone   string
-	LoaderFailed string
+	// Status* label a LatticeStatus when no custom Label is given. Working and
+	// NeedsAttention above are reused for LatticeWorking and LatticeAttention.
+	StatusIdle        string
+	StatusQueued      string
+	StatusUploading   string
+	StatusDownloading string
+	StatusSyncing     string
+	StatusConnecting  string
+	StatusScanning    string
+	StatusStreaming   string
+	StatusPaused      string
+	StatusDone        string
+	StatusWarning     string
+	StatusFailed      string
+	StatusCanceled    string
+	StatusOnline      string
+	StatusOffline     string
 
 	// Diff view texts. The Line formats take a line number and the line's
 	// text; the counts take a number of lines.
@@ -133,17 +146,30 @@ var EnglishStrings = Strings{
 	ShortcutFailed:        "%s couldn't be registered.",
 	ShortcutClearFailed:   "The shortcut couldn't be cleared.",
 
-	Sidebar:         "Sidebar",
-	Inspector:       "Inspector",
-	ShowSidebar:     "Show sidebar",
-	HideSidebar:     "Hide sidebar",
-	ResizeSidebar:   "Resize sidebar",
-	ResizeInspector: "Resize inspector",
-	Working:         "Working",
-	NeedsAttention:  "Needs attention",
-	Unread:          "Unread",
-	LoaderDone:      "Done in",
-	LoaderFailed:    "Failed after",
+	Sidebar:           "Sidebar",
+	Inspector:         "Inspector",
+	ShowSidebar:       "Show sidebar",
+	HideSidebar:       "Hide sidebar",
+	ResizeSidebar:     "Resize sidebar",
+	ResizeInspector:   "Resize inspector",
+	Working:           "Working",
+	NeedsAttention:    "Needs attention",
+	Unread:            "Unread",
+	StatusIdle:        "Idle",
+	StatusQueued:      "Queued",
+	StatusUploading:   "Uploading",
+	StatusDownloading: "Downloading",
+	StatusSyncing:     "Syncing",
+	StatusConnecting:  "Connecting",
+	StatusScanning:    "Scanning",
+	StatusStreaming:   "Streaming",
+	StatusPaused:      "Paused",
+	StatusDone:        "Done",
+	StatusWarning:     "Warning",
+	StatusFailed:      "Failed",
+	StatusCanceled:    "Canceled",
+	StatusOnline:      "Online",
+	StatusOffline:     "Offline",
 
 	Diff:              "Diff",
 	DiffAddedLine:     "added line %d: %s",
@@ -213,17 +239,30 @@ var KoreanStrings = Strings{
 	ShortcutFailed:        "%s 단축키를 등록하지 못했습니다.",
 	ShortcutClearFailed:   "단축키를 지우지 못했습니다.",
 
-	Sidebar:         "사이드바",
-	Inspector:       "속성 패널",
-	ShowSidebar:     "사이드바 표시",
-	HideSidebar:     "사이드바 숨기기",
-	ResizeSidebar:   "사이드바 너비 조절",
-	ResizeInspector: "속성 패널 너비 조절",
-	Working:         "작업 중",
-	NeedsAttention:  "확인 필요",
-	Unread:          "읽지 않음",
-	LoaderDone:      "완료",
-	LoaderFailed:    "실패",
+	Sidebar:           "사이드바",
+	Inspector:         "속성 패널",
+	ShowSidebar:       "사이드바 표시",
+	HideSidebar:       "사이드바 숨기기",
+	ResizeSidebar:     "사이드바 너비 조절",
+	ResizeInspector:   "속성 패널 너비 조절",
+	Working:           "작업 중",
+	NeedsAttention:    "확인 필요",
+	Unread:            "읽지 않음",
+	StatusIdle:        "대기",
+	StatusQueued:      "대기열",
+	StatusUploading:   "업로드 중",
+	StatusDownloading: "다운로드 중",
+	StatusSyncing:     "동기화 중",
+	StatusConnecting:  "연결 중",
+	StatusScanning:    "스캔 중",
+	StatusStreaming:   "스트리밍 중",
+	StatusPaused:      "일시정지",
+	StatusDone:        "완료",
+	StatusWarning:     "경고",
+	StatusFailed:      "실패",
+	StatusCanceled:    "취소됨",
+	StatusOnline:      "온라인",
+	StatusOffline:     "오프라인",
 
 	Diff:              "변경 내용",
 	DiffAddedLine:     "추가된 줄 %d: %s",
@@ -293,17 +332,30 @@ var JapaneseStrings = Strings{
 	ShortcutFailed:        "%s を登録できませんでした。",
 	ShortcutClearFailed:   "ショートカットを消去できませんでした。",
 
-	Sidebar:         "サイドバー",
-	Inspector:       "インスペクター",
-	ShowSidebar:     "サイドバーを表示",
-	HideSidebar:     "サイドバーを隠す",
-	ResizeSidebar:   "サイドバーの幅を変更",
-	ResizeInspector: "インスペクターの幅を変更",
-	Working:         "作業中",
-	NeedsAttention:  "要確認",
-	Unread:          "未読",
-	LoaderDone:      "完了",
-	LoaderFailed:    "失敗",
+	Sidebar:           "サイドバー",
+	Inspector:         "インスペクター",
+	ShowSidebar:       "サイドバーを表示",
+	HideSidebar:       "サイドバーを隠す",
+	ResizeSidebar:     "サイドバーの幅を変更",
+	ResizeInspector:   "インスペクターの幅を変更",
+	Working:           "作業中",
+	NeedsAttention:    "要確認",
+	Unread:            "未読",
+	StatusIdle:        "待機中",
+	StatusQueued:      "キュー待ち",
+	StatusUploading:   "アップロード中",
+	StatusDownloading: "ダウンロード中",
+	StatusSyncing:     "同期中",
+	StatusConnecting:  "接続中",
+	StatusScanning:    "スキャン中",
+	StatusStreaming:   "ストリーミング中",
+	StatusPaused:      "一時停止",
+	StatusDone:        "完了",
+	StatusWarning:     "警告",
+	StatusFailed:      "失敗",
+	StatusCanceled:    "キャンセル済み",
+	StatusOnline:      "オンライン",
+	StatusOffline:     "オフライン",
 
 	Diff:              "差分",
 	DiffAddedLine:     "追加された行 %d: %s",
@@ -373,17 +425,30 @@ var ChineseStrings = Strings{
 	ShortcutFailed:        "无法注册 %s。",
 	ShortcutClearFailed:   "无法清除快捷键。",
 
-	Sidebar:         "侧边栏",
-	Inspector:       "检查器",
-	ShowSidebar:     "显示侧边栏",
-	HideSidebar:     "隐藏侧边栏",
-	ResizeSidebar:   "调整侧边栏宽度",
-	ResizeInspector: "调整检查器宽度",
-	Working:         "处理中",
-	NeedsAttention:  "需要注意",
-	Unread:          "未读",
-	LoaderDone:      "完成",
-	LoaderFailed:    "失败",
+	Sidebar:           "侧边栏",
+	Inspector:         "检查器",
+	ShowSidebar:       "显示侧边栏",
+	HideSidebar:       "隐藏侧边栏",
+	ResizeSidebar:     "调整侧边栏宽度",
+	ResizeInspector:   "调整检查器宽度",
+	Working:           "处理中",
+	NeedsAttention:    "需要注意",
+	Unread:            "未读",
+	StatusIdle:        "空闲",
+	StatusQueued:      "排队中",
+	StatusUploading:   "上传中",
+	StatusDownloading: "下载中",
+	StatusSyncing:     "同步中",
+	StatusConnecting:  "连接中",
+	StatusScanning:    "扫描中",
+	StatusStreaming:   "流式传输中",
+	StatusPaused:      "已暂停",
+	StatusDone:        "完成",
+	StatusWarning:     "警告",
+	StatusFailed:      "失败",
+	StatusCanceled:    "已取消",
+	StatusOnline:      "在线",
+	StatusOffline:     "离线",
 
 	Diff:              "差异",
 	DiffAddedLine:     "新增行 %d：%s",
