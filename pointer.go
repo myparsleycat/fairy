@@ -157,7 +157,7 @@ func (w *Window) onMouseMove(x, y float32) {
 			}
 			if e.onDrag(w.dragEvent(e, p, phase, x, y)) {
 				w.Update()
-			} else {
+			} else if phase != DragMove || !e.quietDrag {
 				w.invalidate()
 			}
 			return

@@ -58,8 +58,8 @@ func (w *Window) renderFrame() {
 	}
 	w.finishImageWork()
 	w.dt = 0
+	w.r.Nonblocking = w.hl == nil && w.frame > 0 && !w.sizeMove && w.hasOtherVisibleWindow()
 	err := w.r.Draw(&w.scene, w.clearColor())
-	occluded := err == nil && w.r.Occluded()
 	if err == render.ErrDeviceLost {
 		w.recreateRenderer()
 	} else if err == nil && w.hl != nil {
@@ -86,25 +86,55 @@ func (w *Window) renderFrame() {
 		}, w.r)
 	}
 	w.frame++
+	w.scheduleNextFrame(err)
+	if !w.animating {
+		w.lastFrame = time.Time{}
+	}
+}
+
+func (w *Window) scheduleNextFrame(err error) {
 	switch {
 	case w.hl == nil && !w.IsVisible():
 		// Hidden windows wait for the WM_PAINT that showing them sends.
-	case w.animating && occluded:
+	case err == render.ErrPresentBusy:
+		// WM_EXITSIZEMOVE cancels the timer and resumes pending frames.
+		// Keep the retry pending even when the scene is static.
+		w.frameAt(time.Now())
+		w.setTimer(timerAnim, 1)
+	case w.animating && err == nil && w.r.Occluded():
 		w.setTimer(timerAnim, hiddenFrameMs)
 	case w.animating && w.sizeMove:
 		w.setTimer(timerAnim, sizeMoveFrameMs)
-	case w.animating && w.hl == nil && w.r != nil && !w.r.Presented() && !waitForCompositor():
-		// A frame that changed nothing did not wait for the display in
-		// Present, so it waits for the next composition instead.
-		w.setTimer(timerAnim, sizeMoveFrameMs)
+	case w.animating && w.hl == nil && w.r != nil && !w.r.Presented():
+		w.paceAnimation()
 	case w.animating:
 		w.invalidate()
 	case !w.wakeAt.IsZero():
 		w.setTimer(timerAnim, uint32(max(time.Until(w.wakeAt).Milliseconds(), 1)))
 	}
-	if !w.animating {
-		w.lastFrame = time.Time{}
+}
+
+// A frame that changed nothing did not wait in Present. One compositor
+// wait covers any further unchanged frames until the next refresh.
+func (w *Window) paceAnimation() {
+	if w.compositorPending {
+		return
 	}
+	w.compositorPending = true
+	go func() {
+		waited := waitForCompositor()
+		w.PostQuiet(func() {
+			w.compositorPending = false
+			if !w.animating || w.r == nil || w.r.Presented() || !w.IsVisible() {
+				return
+			}
+			if waited {
+				w.invalidate()
+			} else {
+				w.setTimer(timerAnim, sizeMoveFrameMs)
+			}
+		})
+	}()
 }
 
 // layout builds the view when it changed and places it, advancing tracks by dt.

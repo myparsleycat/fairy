@@ -1079,6 +1079,27 @@ func TestTouchLongPress(t *testing.T) {
 	}
 }
 
+func TestQuietDragDefersOnlyUnchangedMoves(t *testing.T) {
+	var dx float32
+	w := newPointerWindow(t, func() *El {
+		return Box().Size(100, 60).OnDragQuiet(func(d DragEvent) bool {
+			dx = d.DX
+			return d.DX >= 40
+		})
+	})
+	w.onButtonDown(10, 10, 0)
+	w.onMouseMove(20, 10)
+	w.needPaint = false
+	w.onMouseMove(30, 10)
+	if dx != 20 || w.needPaint {
+		t.Fatalf("deferred move: dx = %v, repaint = %v", dx, w.needPaint)
+	}
+	w.onMouseMove(50, 10)
+	if !w.needPaint || !w.dirty {
+		t.Fatal("changed drag did not request a view rebuild")
+	}
+}
+
 // OnDrag and OnHover build the view again only when they report a change.
 func TestDragAndHoverRebuildOnlyWhenChanged(t *testing.T) {
 	for _, changed := range []bool{false, true} {

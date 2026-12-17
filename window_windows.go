@@ -22,12 +22,14 @@ import (
 
 // windowPlat is the Win32 part of a Window.
 type windowPlat struct {
-	hwnd          win.HWND
-	tracking      bool   // TrackMouseEvent is armed for WM_MOUSELEAVE
-	charHigh      uint16 // high surrogate of a WM_CHAR pair awaiting its low half
-	ncTracking    bool   // TrackMouseEvent is armed for the non-client maximize button
-	ncHover       bool   // the pointer is over a MaximizeButton, which Windows treats as non-client
-	settingBounds bool
+	hwnd              win.HWND
+	tracking          bool   // TrackMouseEvent is armed for WM_MOUSELEAVE
+	charHigh          uint16 // high surrogate of a WM_CHAR pair awaiting its low half
+	ncTracking        bool   // TrackMouseEvent is armed for the non-client maximize button
+	ncHover           bool   // the pointer is over a MaximizeButton, which Windows treats as non-client
+	settingBounds     bool
+	paintRound        uint64
+	compositorPending bool
 }
 
 const msgWake = win.WM_APP + 1
@@ -43,25 +45,52 @@ func (w *Window) hasNativeWindow() bool { return w.hwnd != 0 }
 // the window is gone.
 func (w *Window) wake() bool { return win.PostMessage(w.hwnd, msgWake, 0, 0) }
 
-// paintWaiting draws the other visible windows that wait for a frame.
-// GetMessage hands out WM_PAINT for one window at a time, always the same one
-// first, so a window that animates without pause would keep the others from
-// drawing at all.
-func paintWaiting(painted *Window) {
-	var waiting []*Window
-	for _, o := range windows {
-		if o != painted && o.needPaint && o.hl == nil && o.IsVisible() {
-			waiting = append(waiting, o)
+// GetMessage can return WM_PAINT for the same animating window indefinitely.
+// Give input a turn after each frame and prefer focus only among requests
+// from the same round, so a new request cannot overtake an older one.
+var paintRound uint64
+
+func (w *Window) canPresent() bool {
+	return w.hl == nil && w.IsVisible() && !w.IsMinimized()
+}
+
+func (w *Window) hasOtherVisibleWindow() bool {
+	for _, other := range windows {
+		if other != w && other.canPresent() {
+			return true
 		}
 	}
-	for _, o := range waiting {
-		// A frame drawn before may have closed the window.
-		if windows[o.hwnd] != o || !o.needPaint {
+	return false
+}
+
+func (w *Window) paintPending() bool {
+	// Live.Set and Windows can invalidate the native region without
+	// calling requestPaint. Give that region a round when first seen.
+	if !w.needPaint {
+		if !win.HasUpdateRegion(w.hwnd) {
+			return false
+		}
+		w.needPaint = true
+		w.paintRound = paintRound
+	}
+	return true
+}
+
+func (w *Window) nextPaint() *Window {
+	if !w.paintPending() {
+		return w
+	}
+	next := w
+	for _, other := range windows {
+		if other == w || other.hl != nil || !other.paintPending() {
 			continue
 		}
-		win.ValidateRect(o.hwnd)
-		o.renderFrame()
+		earlier := other.paintRound < next.paintRound || other.paintRound == next.paintRound && other.osFocus
+		if earlier && other.canPresent() {
+			next = other
+		}
 	}
+	return next
 }
 
 // maxTimersPerPaint bounds the timer messages dispatchDueTimers takes for one
@@ -100,6 +129,7 @@ func (w *Window) requestPaint() {
 	case w.hl != nil:
 		w.scheduleFrame()
 	case w.hwnd != 0:
+		w.paintRound = paintRound
 		// InvalidateRect with no window repaints every window on the desktop.
 		win.InvalidateRect(w.hwnd, false)
 	}
@@ -406,10 +436,11 @@ func (w *Window) handle(msg uint32, wp, lp uintptr) uintptr {
 	}
 	switch msg {
 	case win.WM_PAINT:
-		// Validate first: a frame that keeps animating invalidates again.
-		win.ValidateRect(w.hwnd)
-		w.renderFrame()
-		paintWaiting(w)
+		next := w.nextPaint()
+		paintRound++
+		// Leave the other update regions pending for the message loop.
+		win.ValidateRect(next.hwnd)
+		next.renderFrame()
 		dispatchDueTimers()
 		return 0
 	case win.WM_ERASEBKGND:

@@ -17,7 +17,9 @@ const (
 	dxgiAlphaModeIgnore          = 3
 	dxgiMWANoAltEnter            = 0x2
 
-	dxgiStatusOccluded = 0x087A0001
+	dxgiStatusOccluded       = 0x087A0001
+	dxgiPresentDoNotWait     = 0x8
+	dxgiErrorWasStillDrawing = 0x887A000A
 )
 
 type swapChainDesc1 struct {

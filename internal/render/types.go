@@ -14,10 +14,13 @@ var Verbose bool
 // ErrDeviceLost reports that the GPU device was removed or reset.
 var ErrDeviceLost = errors.New("render: device lost")
 
+// ErrPresentBusy requests another frame even when its content is unchanged.
+var ErrPresentBusy = errors.New("render: swap chain busy")
+
 // Stats is how the last Draw went.
 type Stats struct {
 	Record   time.Duration // building and submitting the draw calls
-	Present  time.Duration // Present, which waits for a free buffer
+	Present  time.Duration // time spent in Present
 	Batches  int           // draw calls
 	GPU      time.Duration
 	GPUFrame uint64 // renderer submission number of the earlier sample

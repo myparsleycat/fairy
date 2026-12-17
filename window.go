@@ -677,7 +677,9 @@ func (w *Window) onTimer(id uintptr) {
 		w.showTooltip()
 	case timerAnim:
 		w.killTimer(timerAnim)
-		w.invalidate()
+		if w.animating || !w.wakeAt.IsZero() {
+			w.invalidate()
+		}
 	case timerFrame:
 		w.killTimer(timerFrame)
 		switch {

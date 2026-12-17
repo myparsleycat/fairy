@@ -139,6 +139,8 @@ fairy.Surface(func(f fairy.SurfaceFrame) bool {
 
 Rules for the shared device:
 
+- Use `Surface(draw).OnPrepareSurface(func(width, height int, generation uint64) { ... })` for CPU work that depends on the target size in pixels or the device generation. Preparation runs immediately before the draw callback, before Fairy takes the device lock. A retained surface that reuses its texture skips both callbacks. Keep preparation short because it still runs on the UI thread.
+- If a viewport schedules its own frames, use `OnDragQuiet` to collect input between frames. Returning false on `DragMove` skips the automatic repaint. Return true to rebuild the view immediately.
 - Use the immediate context only inside a Surface draw function or `UseDevice`. Both hold the device's multithread lock, which the window renderer and Media Foundation also take, so keep the work short and do not wait there for the UI thread. `UseDevice` may run on any goroutine.
 - Every handle a `Create*` method returns is the caller's to `Release`. Handles from `SurfaceFrame` and `GPU` are borrowed.
 - When the device is lost (driver update, GPU reset), windows make a new one with a higher `Generation`. Compare `GPU.Generation` or `SurfaceFrame.Generation` with the one your resources were made on and make them again. Retained surfaces draw again on the new device. Images from `SurfaceImage` and `NewTextureImage` stop drawing (`Image.Lost`); render them again.

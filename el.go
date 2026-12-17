@@ -204,16 +204,17 @@ type El struct {
 	spans []Span
 	links bool
 
-	autoFocus bool
-	tp        textProps
-	image     *Image
-	fit       Fit
-	surface   func(SurfaceFrame) bool
-	retain    *uint64 // Retain's version; nil redraws the surface every frame
-	canvas    func(*Painter)
-	embed     embed.Element
-	vec       *svg.Vector
-	arc       *arcProps
+	autoFocus      bool
+	tp             textProps
+	image          *Image
+	fit            Fit
+	surface        func(SurfaceFrame) bool
+	prepareSurface func(width, height int, generation uint64)
+	retain         *uint64 // Retain's version; nil redraws the surface every frame
+	canvas         func(*Painter)
+	embed          embed.Element
+	vec            *svg.Vector
+	arc            *arcProps
 
 	input *inputProps
 
@@ -225,6 +226,7 @@ type El struct {
 	onPointerMove func(PointerEvent) bool
 	onWheel       func(WheelEvent) bool
 	onDrag        func(DragEvent) bool
+	quietDrag     bool
 	dragButtons   MouseButtons // 0 means MouseLeft
 	onKey         func(keyboard.KeyEvent) bool
 	onBlur        func()
@@ -746,7 +748,17 @@ func (e *El) OnWheel(f func(WheelEvent) bool) *El { e.onWheel = f; return e }
 // Only the left button drags unless DragButtons says otherwise. Return true
 // when the handler changed what the view shows, so that View runs again; a
 // drag that only moves a Live value, as with OffsetLive, returns false.
-func (e *El) OnDrag(f func(DragEvent) bool) *El { e.onDrag = f; return e }
+func (e *El) OnDrag(f func(DragEvent) bool) *El {
+	e.onDrag, e.quietDrag = f, false
+	return e
+}
+
+// OnDragQuiet is like OnDrag, but a DragMove returning false requests no
+// repaint. Use it when the handler schedules its own frames.
+func (e *El) OnDragQuiet(f func(DragEvent) bool) *El {
+	e.onDrag, e.quietDrag = f, true
+	return e
+}
 
 // DragButtons sets which buttons start OnDrag, as MouseLeft|MouseRight for
 // a 3D view that turns with the left button and pans with the right. The

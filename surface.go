@@ -48,6 +48,14 @@ func Surface(draw func(SurfaceFrame) bool) *El {
 	return e
 }
 
+// OnPrepareSurface runs on the UI thread just before a Surface draws, before
+// taking the shared device lock. It receives the target size in pixels and
+// device generation. Retained paints that reuse the texture skip both callbacks.
+func (e *El) OnPrepareSurface(prepare func(width, height int, generation uint64)) *El {
+	e.prepareSurface = prepare
+	return e
+}
+
 // Retain makes a Surface keep its pixels, or a Canvas its drawing, between
 // paints; see Canvas for when a canvas draws again. A Surface's window then
 // composites the previous texture and calls draw only when the surface first
@@ -107,6 +115,9 @@ func (w *Window) paintSurface(e *El, box geom.Rect, radii, clip [4]float32, opac
 	}
 	invalidated := e.key != "" && w.invalidSurfaces[e.key]
 	if surfaceNeedsDraw(se, e.retain, w.scale, dev.Gen, invalidated) {
+		if e.prepareSurface != nil {
+			e.prepareSurface(width, height, dev.Gen)
+		}
 		w.drawSurface(e, se, dev, width, height)
 	}
 	if se.again {

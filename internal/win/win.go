@@ -48,6 +48,7 @@ var (
 	pGetPointerInfo                = user32.NewProc("GetPointerInfo")
 	pGetMessageExtraInfo           = user32.NewProc("GetMessageExtraInfo")
 	pInvalidateRect                = user32.NewProc("InvalidateRect")
+	pGetUpdateRect                 = user32.NewProc("GetUpdateRect")
 	pValidateRect                  = user32.NewProc("ValidateRect")
 	pScreenToClient                = user32.NewProc("ScreenToClient")
 	pClientToScreen                = user32.NewProc("ClientToScreen")
@@ -330,6 +331,11 @@ func IsMouseFromTouch() bool {
 
 func InvalidateRect(h HWND, erase bool) { pInvalidateRect.Call(uintptr(h), 0, boolPtr(erase)) }
 func ValidateRect(h HWND)               { pValidateRect.Call(uintptr(h), 0) }
+
+func HasUpdateRegion(h HWND) bool {
+	r, _, _ := pGetUpdateRect.Call(uintptr(h), 0, 0)
+	return r != 0
+}
 
 func ScreenToClient(h HWND, p *POINT) { pScreenToClient.Call(uintptr(h), uintptr(unsafe.Pointer(p))) }
 func ClientToScreen(h HWND, p *POINT) { pClientToScreen.Call(uintptr(h), uintptr(unsafe.Pointer(p))) }

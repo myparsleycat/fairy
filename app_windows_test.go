@@ -10,6 +10,7 @@ import (
 
 	xwin "golang.org/x/sys/windows"
 
+	"github.com/myparsleycat/fairy/internal/render"
 	"github.com/myparsleycat/fairy/internal/win"
 )
 
@@ -212,6 +213,96 @@ func TestAnimatingWindowsAllDraw(t *testing.T) {
 	// the other animating window from ever drawing again.
 	if counts[0] < 10 || counts[1] < 10 {
 		t.Fatalf("frames drawn in a second = %v, want both windows animating", counts)
+	}
+}
+
+func TestPaintYieldsBetweenWindows(t *testing.T) {
+	err := Main(func() error {
+		var pair [2]*Window
+		for i := range pair {
+			w, err := NewWindow(Options{Width: 160, Height: 100, View: func(*Cx) *El {
+				return Box()
+			}})
+			if err != nil {
+				return err
+			}
+			pair[i] = w
+			defer w.Close()
+		}
+		background, focused := pair[0], pair[1]
+		background.osFocus, focused.osFocus = false, true
+		background.invalidate()
+		focused.invalidate()
+		a, b := background.frame, focused.frame
+		background.handle(win.WM_PAINT, 0, 0)
+		if background.frame != a || focused.frame != b+1 {
+			t.Errorf("first message drew %d background and %d focused frames", background.frame-a, focused.frame-b)
+		}
+		focused.invalidate()
+		focused.handle(win.WM_ENTERSIZEMOVE, 0, 0)
+		focused.handle(win.WM_PAINT, 0, 0)
+		focused.handle(win.WM_EXITSIZEMOVE, 0, 0)
+		if background.frame != a+1 || focused.frame != b+1 {
+			t.Errorf("second message drew %d background and %d focused frames in total", background.frame-a, focused.frame-b)
+		}
+		// Live.Set invalidates the native region from any goroutine. Windows
+		// can still keep delivering WM_PAINT to the focused window first.
+		a = background.frame
+		background.redrawAsync()
+		for range 2 {
+			focused.invalidate()
+			focused.handle(win.WM_PAINT, 0, 0)
+		}
+		if background.frame == a {
+			t.Error("a continuously animating window starved a Live update")
+		}
+		focused.handle(win.WM_PAINT, 0, 0)
+		a = background.frame
+		background.invalidate()
+		for range 2 {
+			focused.redrawAsync()
+			focused.handle(win.WM_PAINT, 0, 0)
+		}
+		if background.frame == a {
+			t.Error("continuous Live updates starved the other window")
+		}
+		focused.Minimize()
+		a = background.frame
+		background.invalidate()
+		background.handle(win.WM_PAINT, 0, 0)
+		if background.frame != a+1 {
+			t.Error("a minimized window displaced the visible window's frame")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeferredPresentSurvivesWindowMove(t *testing.T) {
+	err := Main(func() error {
+		w, err := NewWindow(Options{Width: 160, Height: 100, View: func(*Cx) *El { return Box() }})
+		if err != nil {
+			return err
+		}
+		defer w.Close()
+		w.handle(win.WM_PAINT, 0, 0)
+		w.scheduleNextFrame(render.ErrPresentBusy)
+		w.handle(win.WM_ENTERSIZEMOVE, 0, 0)
+		w.handle(win.WM_EXITSIZEMOVE, 0, 0)
+		if !w.needPaint {
+			t.Error("ending a window move lost the deferred static frame")
+		}
+		w.handle(win.WM_PAINT, 0, 0)
+		w.onTimer(timerAnim)
+		if w.needPaint {
+			t.Error("a stale retry requested another frame after a successful paint")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -38,6 +38,43 @@ func TestSurfaceNeedsDraw(t *testing.T) {
 	}
 }
 
+func TestPrepareRetainedSurface(t *testing.T) {
+	var prepared, drawn int
+	var width, height int
+	var generation uint64
+	err := Main(func() error {
+		w, err := NewWindow(Options{StartHidden: true, Width: 120, Height: 80, View: func(*Cx) *El {
+			return Surface(func(f SurfaceFrame) bool {
+				drawn++
+				if prepared != drawn || width != f.Width || height != f.Height || generation != f.Generation {
+					t.Error("draw did not receive the prepared target")
+				}
+				return false
+			}).OnPrepareSurface(func(x, y int, gen uint64) {
+				if render.DeviceLockedByCurrentThread() {
+					t.Error("preparation holds the shared device lock")
+				}
+				width, height, generation = x, y, gen
+				prepared++
+			}).Retain(1).Key("view").WFull().HFull()
+		}})
+		if err != nil {
+			return err
+		}
+		defer w.Close()
+		w.renderFrame()
+		w.InvalidateSurface("view")
+		w.renderFrame()
+		if prepared != 2 || drawn != 2 {
+			t.Errorf("prepared %d, drew %d, want the first and invalidated frames only", prepared, drawn)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func clearFrame(f SurfaceFrame, c [4]float32) {
 	_, rtv := f.RenderTarget()
 	f.GPU().Context.ClearRenderTargetView(rtv, c)

@@ -39,6 +39,10 @@ type batchParams struct {
 // Renderer owns the swap chain, or an offscreen target, and pipeline state
 // for one window. The device is shared.
 type Renderer struct {
+	// Nonblocking lets the window pump service other windows while the
+	// swap chain is full. Draw returns ErrPresentBusy for a deferred frame.
+	Nonblocking bool
+
 	stats      Stats
 	timer      *gpuTimer
 	submission uint64
@@ -484,11 +488,18 @@ func (r *Renderer) Draw(s *Scene, clear [4]float32) error {
 	if !r.presents() {
 		return nil
 	}
-	r.presented = true
-	hr := r.swap.present1(1, 0)
+	var flags uint32
+	if r.Nonblocking {
+		flags = dxgiPresentDoNotWait
+	}
+	hr := r.swap.present1(1, flags)
 	r.stats.Present = win.Ticks() - t1
 	r.occluded = uint32(hr) == dxgiStatusOccluded
 	r.needPresent = hr != 0
+	if uint32(hr) == dxgiErrorWasStillDrawing {
+		return ErrPresentBusy
+	}
+	r.presented = true
 	if hr.Failed() {
 		if uint32(hr) == d3d.DXGI_ERROR_DEVICE_REMOVED || uint32(hr) == d3d.DXGI_ERROR_DEVICE_RESET {
 			r.ds.MarkLost()
@@ -801,9 +812,7 @@ func (r *Renderer) Stats() Stats { return r.stats }
 // which case it returned without waiting for vblank.
 func (r *Renderer) Occluded() bool { return r.occluded }
 
-// Presented reports whether the last Draw presented to a swap chain, and so
-// waited for the display. With damage tracking, a frame that changes nothing
-// is neither drawn nor presented.
+// Presented excludes unchanged frames and presentations deferred by DXGI.
 func (r *Renderer) Presented() bool { return r.presented }
 
 func (r *Renderer) drawBatch(start, end int) {
